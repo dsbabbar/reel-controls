@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Reel Controls</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="../icons/icon48.png" alt="" width="28" height="28">
+    <h1>Reel Controls</h1>
+    <label class="switch" title="Turn the extension on or off">
+      <input type="checkbox" id="enabled">
+      <span></span>
+    </label>
+  </header>
+
+  <section>
+    <h2>Control bar</h2>
+    <div class="seg" role="radiogroup" aria-label="When to show the control bar">
+      <label><input type="radio" name="showMode" value="hover"><span>Show on hover</span></label>
+      <label><input type="radio" name="showMode" value="always"><span>Always visible</span></label>
+    </div>
+
+    <div class="field">
+      <label for="skipSeconds">Skip amount (arrow keys and buttons)</label>
+      <select id="skipSeconds">
+        <option value="2">2 seconds</option>
+        <option value="3">3 seconds</option>
+        <option value="5">5 seconds</option>
+        <option value="10">10 seconds</option>
+        <option value="15">15 seconds</option>
+      </select>
+    </div>
+
+    <label class="check"><input type="checkbox" id="rememberSpeed"> Remember playback speed across reels</label>
+    <label class="check"><input type="checkbox" id="rememberVolume"> Remember volume level</label>
+    <label class="check"><input type="checkbox" id="showRemaining"> Show remaining time instead of elapsed</label>
+    <label class="check"><input type="checkbox" id="shortcuts"> Enable keyboard shortcuts</label>
+  </section>
+
+  <section>
+    <h2>Keyboard shortcuts</h2>
+    <p class="hint">Work on the video under your mouse, or the main video on screen. Ignored while typing.</p>
+    <table class="keys">
+      <tr><td><kbd>K</kbd> or <kbd>Space</kbd>*</td><td>Play / pause</td></tr>
+      <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Back / forward (skip amount)</td></tr>
+      <tr><td><kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>Back / forward 1 second</td></tr>
+      <tr><td><kbd>J</kbd> <kbd>L</kbd></td><td>Back / forward 10 seconds</td></tr>
+      <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td>Previous / next frame (pauses)</td></tr>
+      <tr><td><kbd>0</kbd>–<kbd>9</kbd></td><td>Jump to 0%–90%</td></tr>
+      <tr><td><kbd>Home</kbd></td><td>Back to the start</td></tr>
+      <tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd> or <kbd>[</kbd> <kbd>]</kbd></td><td>Slower / faster</td></tr>
+      <tr><td><kbd>R</kbd></td><td>Reset speed to 1x</td></tr>
+      <tr><td><kbd>M</kbd></td><td>Mute / unmute</td></tr>
+      <tr><td><kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Volume up / down</td></tr>
+      <tr><td><kbd>S</kbd></td><td>Save current frame as PNG</td></tr>
+      <tr><td><kbd>P</kbd></td><td>Picture-in-picture</td></tr>
+      <tr><td><kbd>F</kbd></td><td>Full screen</td></tr>
+    </table>
+    <p class="hint">* Space only when the mouse is over a video, so it still scrolls the page elsewhere.</p>
+  </section>
+
+  <footer>
+    <button id="reset" type="button">Reset to defaults</button>
+    <span id="saved" aria-live="polite"></span>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

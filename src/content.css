@@ -1,0 +1,264 @@
+/* All rules are scoped under #rc-root so nothing leaks into Instagram. */
+
+#rc-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2147483000;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+#rc-root .rc-bar {
+  position: fixed;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  padding: 18px 10px 6px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0.45) 60%, rgba(0, 0, 0, 0));
+  color: #fff;
+  pointer-events: auto;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.15s ease, visibility 0.15s ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#rc-root .rc-bar.rc-visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* ---------- seek track ---------- */
+
+#rc-root .rc-track {
+  position: relative;
+  height: 16px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+
+#rc-root .rc-rail {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.28);
+  transition: height 0.1s ease;
+}
+
+#rc-root .rc-track:hover .rc-rail,
+#rc-root .rc-bar.rc-dragging .rc-rail {
+  height: 6px;
+}
+
+#rc-root .rc-buffered,
+#rc-root .rc-played,
+#rc-root .rc-hoverfill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  width: 0;
+}
+
+#rc-root .rc-buffered { background: rgba(255, 255, 255, 0.4); }
+#rc-root .rc-hoverfill { background: rgba(255, 255, 255, 0.25); display: none; }
+#rc-root .rc-track:hover .rc-hoverfill { display: block; }
+#rc-root .rc-played {
+  background: linear-gradient(90deg, #f9ce34, #ee2a7b 55%, #6228d7);
+}
+
+#rc-root .rc-thumb {
+  position: absolute;
+  top: 50%;
+  width: 13px;
+  height: 13px;
+  margin-left: -6.5px;
+  margin-top: -6.5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.5);
+  transform: scale(0);
+  transition: transform 0.1s ease;
+}
+
+#rc-root .rc-track:hover .rc-thumb,
+#rc-root .rc-bar.rc-dragging .rc-thumb {
+  transform: scale(1);
+}
+
+#rc-root .rc-tooltip {
+  position: absolute;
+  bottom: 18px;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.85);
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  pointer-events: none;
+  display: none;
+}
+
+#rc-root .rc-track:hover .rc-tooltip,
+#rc-root .rc-bar.rc-dragging .rc-tooltip {
+  display: block;
+}
+
+/* ---------- button row ---------- */
+
+#rc-root .rc-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 2px;
+  min-height: 30px;
+}
+
+#rc-root .rc-spacer { flex: 1; }
+
+#rc-root button.rc-btn {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 5px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+#rc-root button.rc-btn:hover { background: rgba(255, 255, 255, 0.16); }
+#rc-root button.rc-btn:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+#rc-root button.rc-btn svg { width: 20px; height: 20px; fill: currentColor; display: block; }
+
+#rc-root .rc-time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  opacity: 0.95;
+}
+
+/* ---------- volume ---------- */
+
+#rc-root .rc-vol {
+  display: inline-flex;
+  align-items: center;
+}
+
+#rc-root .rc-vol-slider {
+  width: 0;
+  overflow: hidden;
+  transition: width 0.15s ease;
+  display: inline-flex;
+  align-items: center;
+}
+
+#rc-root .rc-vol:hover .rc-vol-slider,
+#rc-root .rc-vol.rc-vol-active .rc-vol-slider {
+  width: 70px;
+}
+
+#rc-root .rc-vol-slider input {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 62px;
+  margin: 0 4px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+#rc-root .rc-vol-slider input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+/* ---------- speed menu ---------- */
+
+#rc-root .rc-speed-wrap { position: relative; }
+
+#rc-root .rc-speed-menu {
+  position: absolute;
+  right: 0;
+  bottom: 36px;
+  background: rgba(28, 28, 28, 0.96);
+  border-radius: 8px;
+  padding: 4px;
+  display: none;
+  flex-direction: column;
+  min-width: 70px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+#rc-root .rc-speed-menu.rc-open { display: flex; }
+
+#rc-root .rc-speed-menu button.rc-btn {
+  justify-content: flex-start;
+  font-weight: 500;
+  padding: 0 10px;
+  height: 28px;
+}
+
+#rc-root .rc-speed-menu button.rc-btn.rc-current {
+  background: rgba(255, 255, 255, 0.2);
+  font-weight: 700;
+}
+
+/* ---------- compact mode for small videos ---------- */
+
+#rc-root .rc-bar.rc-compact .rc-hide-compact,
+#rc-root .rc-bar.rc-narrow .rc-hide-narrow { display: none; }
+
+/* ---------- toast ---------- */
+
+#rc-root .rc-toast {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 8px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+#rc-root .rc-toast.rc-show { opacity: 1; }
+
+/* ---------- skip buttons ---------- */
+
+#rc-root button.rc-skip { position: relative; }
+#rc-root button.rc-fwd svg { transform: scaleX(-1); }
+#rc-root .rc-skipnum {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 13px;
+  text-align: center;
+  font-size: 7.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
