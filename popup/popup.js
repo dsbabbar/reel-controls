@@ -7,11 +7,13 @@ const DEFAULTS = {
   speed: 1,
   rememberVolume: true,
   volume: 1,
+  keepSound: true,
+  soundOn: false,
   shortcuts: true,
   showRemaining: false,
 };
 
-const CHECKS = ["enabled", "rememberSpeed", "rememberVolume", "showRemaining", "shortcuts"];
+const CHECKS = ["enabled", "rememberSpeed", "rememberVolume", "keepSound", "showRemaining", "shortcuts"];
 const savedEl = document.getElementById("saved");
 let savedTimer = 0;
 

@@ -64,6 +64,7 @@ execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsr
   ok('frame step', t2 > t && t2 - t < 0.1);
   await page.keyboard.press(']'); await page.keyboard.press(']');
   ok('speed up to 1.5', await page.$eval('#v', v => v.playbackRate) === 1.5);
+  await page.waitForTimeout(100); // label updates on the next frame
   ok('speed label', (await page.textContent('.rc-speed')) === '1.5x');
   await page.keyboard.press('m'); ok('m unmutes', !(await page.$eval('#v', v => v.muted)));
   await page.keyboard.press('Shift+ArrowDown'); ok('volume down', Math.abs(await page.$eval('#v', v => v.volume) - 0.9) < 0.01);
@@ -77,6 +78,7 @@ execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsr
   ok('menu speed 2', await page.$eval('#v', v => v.playbackRate) === 2);
   // speed persisted
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+  await page.waitForTimeout(500); // settings are saved in a short batch
   const stored = await sw.evaluate(() => chrome.storage.sync.get(null));
   ok('speed persisted ('+stored.speed+')', stored.speed === 2);
   // screenshot (tainted canvas -> fallback capture)
