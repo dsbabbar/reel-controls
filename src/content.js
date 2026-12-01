@@ -24,6 +24,8 @@
     speed: 1,
     rememberVolume: true,
     volume: 1,
+    keepSound: true, // carry "sound on" over to the next reel
+    soundOn: false, // last sound state the user chose
     shortcuts: true,
     showRemaining: false,
   };
@@ -48,9 +50,24 @@
     });
   }
 
+  // Writes are batched: chrome.storage.sync allows ~120 writes a minute and a
+  // dragged volume slider would blow through that.
+  let pendingSave = null;
+  let saveTimer = 0;
   function saveSetting(patch) {
     Object.assign(settings, patch);
-    if (hasStorage) chrome.storage.sync.set(patch);
+    if (!hasStorage) return;
+    pendingSave = Object.assign(pendingSave || {}, patch);
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      const p = pendingSave;
+      pendingSave = null;
+      try {
+        chrome.storage.sync.set(p);
+      } catch (_) {
+        /* extension reloaded */
+      }
+    }, 300);
   }
 
   if (hasStorage) {
@@ -225,6 +242,127 @@
     for (const v of videos) prepare(v);
   }
 
+  // ---------------------------------------------------------------------------
+  // Sound memory
+  // ---------------------------------------------------------------------------
+  //
+  // Instagram starts every reel muted. When the user has turned sound on
+  // (with our controls or Instagram's own speaker button) we unmute each new
+  // reel as it starts playing, at the remembered volume.
+
+  let lastPointer = null; // {x, y, t} of the last real click
+  let soundPending = false; // waiting for the first click/key before unmuting
+
+  const canPlayAudio = () => !navigator.userActivation || navigator.userActivation.hasBeenActive;
+
+  // Volume/mute changes we make ourselves are ignored by the volumechange
+  // listener for a moment, so they aren't mistaken for the user's choice.
+  function quietly(v, fn) {
+    v.__rcQuietUntil = performance.now() + 150;
+    fn();
+  }
+
+  function rememberSound(on) {
+    if (settings.keepSound && on !== settings.soundOn) saveSetting({ soundOn: on });
+  }
+
+  function applySound(v) {
+    if (!settings.enabled || !settings.keepSound || !settings.soundOn) return;
+    if (!v.isConnected || v.paused) return;
+    if (!canPlayAudio()) {
+      // Chrome would pause an unmuted video before the user interacts.
+      soundPending = true;
+      return;
+    }
+    if (!v.muted && v.volume > 0) return;
+    quietly(v, () => {
+      v.muted = false;
+      if (v.volume === 0) v.volume = settings.volume > 0 ? settings.volume : 1;
+    });
+    v.__rcSoundAt = performance.now();
+    // Only one reel should be heard at a time.
+    for (const o of videos) {
+      if (o !== v && o.isConnected && !o.paused && !o.muted) quietly(o, () => (o.muted = true));
+    }
+  }
+
+  function onSoundChange(v) {
+    const now = performance.now();
+    if (now < (v.__rcQuietUntil || 0)) return;
+    const audible = !v.muted && v.volume > 0;
+
+    // A click on this video (e.g. Instagram's speaker button) within the last
+    // second, while it has been playing a while: that's the user's choice.
+    // Requiring the click to be on the video keeps Instagram's own muting of
+    // the previous reel (after clicking its next arrow) from counting.
+    if (lastPointer && now - lastPointer.t < 1000 && !v.paused && now - (v.__rcPlayingSince || 0) > 600) {
+      const r = v.getBoundingClientRect();
+      if (lastPointer.x >= r.left && lastPointer.x <= r.right && lastPointer.y >= r.top && lastPointer.y <= r.bottom) {
+        rememberSound(audible);
+        return;
+      }
+    }
+
+    // Instagram muting a reel right after we turned its sound on: undo it,
+    // but stop if something keeps fighting us.
+    if (!audible && settings.keepSound && settings.soundOn && !v.paused && now - (v.__rcSoundAt || 0) < 3000) {
+      v.__rcFights = (v.__rcFights || 0) + 1;
+      if (v.__rcFights <= 3) setTimeout(() => applySound(v), 0);
+    }
+  }
+
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!e.isTrusted) return;
+      lastPointer = { x: e.clientX, y: e.clientY, t: performance.now() };
+    },
+    true
+  );
+
+  // Media events don't bubble, but they can be caught on the way down. This
+  // sees every video the moment it starts, even one Instagram added since our
+  // last scan.
+  document.addEventListener(
+    "playing",
+    (e) => {
+      const v = e.target;
+      if (!(v instanceof HTMLVideoElement)) return;
+      prepare(v);
+      if (v.__rcApply) v.__rcApply();
+      v.__rcPlayingSince = performance.now();
+      v.__rcFights = 0;
+      applySound(v);
+      // Instagram sometimes sets muted just after playback starts.
+      setTimeout(() => applySound(v), 350);
+    },
+    true
+  );
+  document.addEventListener(
+    "volumechange",
+    (e) => {
+      if (e.target instanceof HTMLVideoElement) onSoundChange(e.target);
+    },
+    true
+  );
+
+  // After the first click or key press Chrome allows sound, so apply it to
+  // whatever is playing if we had to hold off.
+  for (const type of ["pointerup", "keyup"]) {
+    window.addEventListener(
+      type,
+      (e) => {
+        if (!e.isTrusted || !soundPending) return;
+        soundPending = false;
+        setTimeout(() => {
+          const v = mostVisibleVideo();
+          if (v) applySound(v);
+        }, 50);
+      },
+      true
+    );
+  }
+
   function prepare(v) {
     if (prepared.has(v)) return;
     prepared.add(v);
@@ -240,13 +378,14 @@
         v.playbackRate = sessionSpeed;
       }
       if (settings.rememberVolume && Math.abs(v.volume - settings.volume) > 0.001) {
-        v.volume = clamp(settings.volume, 0, 1);
+        quietly(v, () => (v.volume = clamp(settings.volume, 0, 1)));
       }
     };
     v.__rcApply = applyPrefs;
 
     v.addEventListener("loadedmetadata", applyPrefs);
     v.addEventListener("playing", applyPrefs);
+
     v.addEventListener("ratechange", () => {
       if (ourRateChange) {
         ourRateChange = false;
@@ -545,6 +684,7 @@
     v.volume = vol;
     v.muted = vol === 0;
     if (settings.rememberVolume && vol > 0) saveSetting({ volume: vol });
+    rememberSound(vol > 0);
     if (toastIt) showToast(`Volume ${Math.round(vol * 100)}%`, v);
   }
 
@@ -553,9 +693,11 @@
       v.muted = false;
       if (v.volume === 0) v.volume = settings.volume > 0 ? settings.volume : 1;
       showToast(`Volume ${Math.round(v.volume * 100)}%`, v);
+      rememberSound(true);
     } else {
       v.muted = true;
       showToast("Muted", v);
+      rememberSound(false);
     }
   }
 
