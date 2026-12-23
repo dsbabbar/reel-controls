@@ -2,8 +2,9 @@
   "manifest_version": 3,
   "name": "Reel Controls for Instagram",
   "short_name": "Reel Controls",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "description": "Adds a seek bar, playback speed, volume, keyboard shortcuts and screenshots to Instagram reels and videos.",
+  "minimum_chrome_version": "114",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -18,7 +19,7 @@
       "32": "icons/icon32.png"
     }
   },
-  "permissions": ["storage", "activeTab"],
+  "permissions": ["storage", "scripting"],
   "host_permissions": ["https://www.instagram.com/*"],
   "background": {
     "service_worker": "src/background.js"
@@ -26,15 +27,18 @@
   "content_scripts": [
     {
       "matches": ["https://www.instagram.com/*"],
-      "js": ["src/content.js"],
-      "css": ["src/content.css"],
-      "run_at": "document_idle"
+      "js": [
+        "src/settings.js",
+        "src/log.js",
+        "src/instagram.js",
+        "src/player.js",
+        "src/sound.js",
+        "src/bar.js",
+        "src/keys.js",
+        "src/main.js"
+      ],
+      "css": ["src/page.css"],
+      "run_at": "document_start"
     }
-  ],
-  "commands": {
-    "take-screenshot": {
-      "suggested_key": { "default": "Alt+Shift+S" },
-      "description": "Save the current video frame as a PNG"
-    }
-  }
+  ]
 }

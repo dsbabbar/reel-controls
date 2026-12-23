@@ -1,49 +1,85 @@
-// Keep in sync with DEFAULTS in src/content.js.
-const DEFAULTS = {
-  enabled: true,
-  showMode: "hover",
-  skipSeconds: 5,
-  rememberSpeed: true,
-  speed: 1,
-  rememberVolume: true,
-  volume: 1,
-  keepSound: true,
-  soundOn: false,
-  shortcuts: true,
-  showRemaining: false,
-};
+// The settings window behind the toolbar icon.
 
-const CHECKS = ["enabled", "rememberSpeed", "rememberVolume", "keepSound", "showRemaining", "shortcuts"];
-const savedEl = document.getElementById("saved");
-let savedTimer = 0;
+const RC = globalThis.ReelControls;
+const $ = (id) => document.getElementById(id);
+const CHECKS = ["enabled", "rememberSpeed", "rememberSound", "showRemaining", "shortcuts"];
 
-function save(patch) {
-  chrome.storage.sync.set(patch, () => {
-    savedEl.textContent = "Saved";
-    clearTimeout(savedTimer);
-    savedTimer = setTimeout(() => (savedEl.textContent = ""), 1200);
-  });
+let statusTimer = 0;
+function say(message) {
+  $("status").textContent = message;
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => ($("status").textContent = ""), 2500);
 }
 
-function fill(s) {
-  for (const id of CHECKS) document.getElementById(id).checked = !!s[id];
-  for (const r of document.querySelectorAll('input[name="showMode"]')) r.checked = r.value === s.showMode;
-  document.getElementById("skipSeconds").value = String(s.skipSeconds);
+async function save(patch) {
+  await RC.saveSettings(patch);
+  say("Saved");
 }
 
-chrome.storage.sync.get(DEFAULTS, fill);
+function fill(settings) {
+  for (const id of CHECKS) $(id).checked = settings[id];
+  for (const input of document.querySelectorAll("input[type=radio]")) {
+    input.checked = input.value === String(settings[input.name]);
+  }
+  document.body.classList.toggle("off", !settings.enabled);
+}
+
+for (const seconds of RC.SKIPS) {
+  const label = document.createElement("label");
+  const input = Object.assign(document.createElement("input"), { type: "radio", name: "skipSeconds", value: seconds });
+  const span = Object.assign(document.createElement("span"), { textContent: `${seconds} s` });
+  label.append(input, span);
+  $("skips").append(label);
+}
 
 for (const id of CHECKS) {
-  document.getElementById(id).addEventListener("change", (e) => save({ [id]: e.target.checked }));
-}
-for (const r of document.querySelectorAll('input[name="showMode"]')) {
-  r.addEventListener("change", (e) => e.target.checked && save({ showMode: e.target.value }));
-}
-document.getElementById("skipSeconds").addEventListener("change", (e) => save({ skipSeconds: Number(e.target.value) }));
-
-document.getElementById("reset").addEventListener("click", () => {
-  chrome.storage.sync.set(DEFAULTS, () => {
-    fill(DEFAULTS);
-    savedEl.textContent = "Defaults restored";
+  $(id).addEventListener("change", (event) => {
+    save({ [id]: event.target.checked });
+    if (id === "enabled") document.body.classList.toggle("off", !event.target.checked);
   });
+}
+for (const input of document.querySelectorAll("input[type=radio]")) {
+  input.addEventListener("change", () => {
+    save({ [input.name]: input.name === "skipSeconds" ? Number(input.value) : input.value });
+  });
+}
+
+$("reset").addEventListener("click", async () => {
+  await RC.saveSettings(RC.SETTINGS);
+  fill(RC.SETTINGS);
+  say("Back to the defaults");
 });
+
+// The report of the tab you are looking at. Nothing is sent, only copied.
+let tab = null;
+const askTab = () => chrome.tabs.sendMessage(tab.id, "report");
+
+$("report").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(await askTab());
+    say("Copied, paste it anywhere");
+  } catch {
+    say("No report from this tab");
+  }
+});
+
+$("refresh").addEventListener("click", async () => {
+  await chrome.tabs.reload(tab.id);
+  window.close();
+});
+
+async function lookAtTab() {
+  [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const onInstagram = !!tab && /^https:\/\/www\.instagram\.com\//.test(tab.url || "");
+  $("report").disabled = !onInstagram;
+  if (!onInstagram) return;
+  try {
+    if (!(await askTab())) throw new Error("no answer");
+  } catch {
+    $("notice").hidden = false;
+    $("report").disabled = true;
+  }
+}
+
+RC.loadSettings().then(fill);
+lookAtTab();
