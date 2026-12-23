@@ -191,6 +191,64 @@ for (const seed of SEEDS) {
         await key("f");
         await s.sleep(400);
       },
+      "in full screen": async () => {
+        await onVideo();
+        await s.page.keyboard.press("f");
+        await s.until(() => s.isFull());
+        await s.sleep(550);
+        for (let n = 1 + Math.floor(roll() * 4); n > 0; n--) {
+          const what = pick(["k", "m", "]", "[", "ArrowUp", "ArrowDown", "ArrowRight", "7", "click", "play", "sound", "drag"]);
+          done.push(`full: ${what}`);
+          if (what === "click") {
+            await s.page.mouse.move(200 + roll() * 300, 100 + roll() * 300, { steps: 2 });
+            await s.page.mouse.down();
+            await s.page.mouse.up();
+          } else if (what === "play" || what === "sound" || what === "drag") {
+            await s.page.mouse.move(200 + roll() * 300, 100 + roll() * 300, { steps: 2 });
+            await s.until(async () => (await s.bar()).mode === "bar");
+            await s.sleep(160);
+            const b = await s.box(what === "drag" ? "track" : what);
+            await s.page.mouse.move(what === "drag" ? b.x + b.width * roll() : b.cx, b.cy, { steps: 2 });
+            await s.page.mouse.down();
+            if (what === "drag") await s.page.mouse.move(b.x + b.width * roll(), b.cy, { steps: 4 });
+            await s.page.mouse.up();
+          } else {
+            await s.page.keyboard.press(what);
+          }
+          if (/^(k|click|play)$/.test(what)) flip("paused");
+          if (/^(m|sound)$/.test(what)) flip("sound");
+          if (what === "]") faster(1);
+          if (what === "[") faster(-1);
+          if (what === "ArrowUp") louder(0.05);
+          if (what === "ArrowDown") louder(-0.05);
+          await s.sleep(pick([0, 80, 600])); // the last one is too slow for a double click
+          if (what === "click") await s.sleep(600);
+        }
+        const how = pick(["f", "button", "Escape"]);
+        if (how === "f") await s.page.keyboard.press("f");
+        else if (how === "Escape") await s.page.evaluate(() => document.exitFullscreen()); // Chrome handles that key itself
+        else {
+          await s.page.mouse.move(300 + roll() * 300, 200, { steps: 2 });
+          await s.until(async () => (await s.bar()).mode === "bar");
+          await s.sleep(160);
+          const b = await s.box("full");
+          await s.page.mouse.move(b.cx, b.cy, { steps: 2 });
+          await s.page.mouse.down();
+          await s.page.mouse.up();
+        }
+        await s.until(async () => !(await s.isFull()));
+        await s.sleep(pick([60, 350]));
+      },
+      "a new visit": async () => {
+        await s.sleep(pick([0, 400]));
+        await s.goto(path);
+        await s.page.evaluate(() => { for (const p of fake.site.players) p.loop = true; });
+        Object.assign(want, { index: 0, paused: false });
+        // Your sound comes back with your first click or key press.
+        await onVideo();
+        await s.page.keyboard.press("Home");
+        await s.sleep(400);
+      },
       "full screen and back": async () => { await key("f"); await s.sleep(350); await key("f"); await s.sleep(350); },
       "login window": async () => { await s.page.evaluate(() => { const close = fake.openDialog(); setTimeout(close, 150); }); await s.sleep(350); },
       "resize": async () => { await s.page.setViewportSize(pick([{ width: 1440, height: 820 }, { width: 1000, height: 700 }, { width: 700, height: 620 }])); await s.sleep(450); },
@@ -312,5 +370,6 @@ for (const seed of SEEDS) {
       }
     }
     check(`${done.length} random actions`, true);
+    if (process.env.COUNT) console.log(`did ${seed}: ${done.join("; ")}`);
   });
 }

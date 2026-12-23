@@ -119,7 +119,7 @@
   function mainVideo() {
     const found = [];
     for (const video of allVideos()) {
-      if (!isPlayer(video)) continue;
+      if (!isPlayer(video) || isPreview(video)) continue;
       const area = visibleBox(video);
       if (area.share < 0.4 && area.height < innerHeight * 0.5) continue;
       found.push({ video, area, score: area.width * area.height * (video.paused ? 1 : 1.6) });
@@ -192,6 +192,12 @@
     }
     return { button, slider, state };
   }
+
+  /**
+   * A moving picture that only leads to the real video, such as the large tiles
+   * in Explore. It has no speaker, and nobody expects to hear it.
+   */
+  const isPreview = (video) => !!video.closest("a[href]") && !soundControls(video).button;
 
   /** The video that one of these controls belongs to. */
   function videoOf(control) {
@@ -318,6 +324,7 @@
     kind,
     allVideos,
     isPlayer,
+    isPreview,
     visibleBox,
     videoAt,
     isUncovered,

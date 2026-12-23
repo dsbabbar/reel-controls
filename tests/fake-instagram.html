@@ -384,7 +384,9 @@ function gridPage() {
   for (const media of MEDIA) {
     const video = el("video", { playsinline: "", loop: "" });
     video.muted = true;
-    grid.append(el("a", { href: `/someone/reel/${media}/` }, video));
+    // Explore has some tiles as large as a real player.
+    const large = query.has("large") && !grid.children.length;
+    grid.append(el("a", { href: `/someone/reel/${media}/`, style: large ? "grid-area: span 2 / span 2; height: 1084px" : null }, video));
     fetch("/media/" + media).then((r) => r.blob()).then((b) => { video.src = URL.createObjectURL(b); video.play().catch(() => {}); });
   }
   main.append(grid);

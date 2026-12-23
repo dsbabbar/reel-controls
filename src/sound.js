@@ -268,7 +268,8 @@
   }
 
   function check(video) {
-    if (video.paused || !RC.ig.isPlayer(video) || wish === null || holding || busy) return;
+    if (video.paused || wish === null || holding || busy) return;
+    if (!RC.ig.isPlayer(video) || RC.ig.isPreview(video)) return;
     if (now() - Math.max(sliderAt, speakerAt) < 900) return;
     if (video.muted === !wish) return;
     if (wish && !mayMakeSound()) return;

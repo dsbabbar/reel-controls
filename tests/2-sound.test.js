@@ -411,3 +411,19 @@ test("Instagram's slider, then its speaker, then ours, all within a second", {},
   await s.sleep(700);
   check("on again at the volume you chose", loud(await s.video(), chosen), [await s.video(), chosen]);
 });
+
+test("large previews in Explore stay quiet when your sound is on", { path: "/reels/?large" }, async (s, check) => {
+  await clickIgSpeaker(s);
+  check("sound on", (await s.video()).sound);
+  await s.page.evaluate(() => fake.goTo("/someone/reels/?large"));
+  await s.until(() => s.page.evaluate(() => [...document.querySelectorAll("video")].every((v) => !v.paused)));
+  await s.sleep(1200);
+  const all = await s.page.evaluate(() => [...document.querySelectorAll("video")].map((v) => [v.offsetWidth, v.muted]));
+  check("the first one is as large as a player", all[0][0] > 420, all);
+  check("all muted", all.every(([, muted]) => muted), all);
+  await s.page.mouse.move(5, 5);
+  await s.page.keyboard.press("m");
+  await s.sleep(500);
+  const now = await s.page.evaluate(() => [...document.querySelectorAll("video")].map((v) => v.muted));
+  check("a key press away from the previews leaves them alone", now.every(Boolean), now);
+});
