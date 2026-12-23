@@ -532,6 +532,7 @@
       log(`pause ${RC.nameOf(v)} at ${v.currentTime.toFixed(1)}`);
       sound.onPause(v);
     }, true);
+    media("seeking", (v) => player.onSeeking(v), true);
     media("seeked", (v) => player.onSeeked(v), true);
     media("emptied", (v) => player.onEmptied(v), true);
     media("loadedmetadata", () => {});

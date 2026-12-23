@@ -92,6 +92,7 @@ test("one picture at a time, at every frame rate", {}, async (s, check) => {
     await s.sleep(700); // it has to see a few pictures to know the frame rate
     await s.page.keyboard.press("3");
     await s.sleep(150);
+    await s.until(() => s.page.evaluate((i) => !document.querySelectorAll("video")[i].seeking, reel));
     await s.page.evaluate((i) => {
       const v = document.querySelectorAll("video")[i];
       const see = (now, info) => { window.shown = info.mediaTime; v.requestVideoFrameCallback(see); };
@@ -101,14 +102,10 @@ test("one picture at a time, at every frame rate", {}, async (s, check) => {
     await s.sleep(250);
     const frame = () => s.page.evaluate((f) => Math.round(shown * f), fps);
     const seen = [await frame()];
-    for (let i = 0; i < 8; i++) {
-      await s.page.keyboard.press(".");
+    for (const key of "........,,,,") {
+      await s.page.keyboard.press(key);
       await s.sleep(110);
-      seen.push(await frame());
-    }
-    for (let i = 0; i < 4; i++) {
-      await s.page.keyboard.press(",");
-      await s.sleep(110);
+      await s.until(() => s.page.evaluate((i) => !document.querySelectorAll("video")[i].seeking, reel));
       seen.push(await frame());
     }
     const steps = seen.slice(1).map((n, i) => n - seen[i]);

@@ -39,6 +39,12 @@
       ],
       "css": ["src/page.css"],
       "run_at": "document_start"
+    },
+    {
+      "matches": ["https://www.instagram.com/*"],
+      "js": ["src/page.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
     }
   ]
 }

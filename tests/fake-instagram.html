@@ -71,6 +71,7 @@
 <script>
 "use strict";
 const query = new URLSearchParams(location.search);
+window.fake = { wait: 70 }; // how long a piece of a longer video takes to load
 if (query.has("rtl")) document.documentElement.dir = "rtl";
 
 // ---------------------------------------------------------------------------
@@ -91,7 +92,7 @@ const site = {
   spread() { later(() => { for (const p of this.players) { if (!p.video.paused) p.obey(); p.paint(); } }); },
 };
 const later = (fn) => setTimeout(fn, 4); // the time React needs to come around
-const counts = { like: 0, follow: 0, catcher: 0, keys: [], next: 0, pauses: 0 }; // what Instagram noticed
+const counts = { like: 0, follow: 0, catcher: 0, keys: [], next: 0, pauses: 0, skipped: 0 }; // what Instagram noticed
 
 const LANGUAGES = { en: ["Audio is playing", "Audio is muted"], fr: ["L’audio est en cours de lecture", "Le son est coupé"] };
 const WORDS = LANGUAGES[query.get("lang")] || LANGUAGES.en;
@@ -130,6 +131,37 @@ function press(label, onpress, ...children) {
 // ---------------------------------------------------------------------------
 // Instagram's player
 // ---------------------------------------------------------------------------
+
+// Cuts a "fragmented" mp4 file into its pieces of about a second.
+async function pieces(file) {
+  const data = await (await fetch("/media/" + file)).arrayBuffer();
+  const view = new DataView(data);
+  const size = (at) => view.getUint32(at);
+  const name = (at) => String.fromCharCode(...new Uint8Array(data, at + 4, 4));
+  const find = (wanted, at, end) => {
+    for (; at < end; at += size(at)) {
+      if (name(at) === wanted) return at + 8;
+      const inside = /moov|trak|mdia|moof|traf/.test(name(at)) && find(wanted, at + 8, at + size(at));
+      if (inside) return inside;
+    }
+    return 0;
+  };
+  const number = (at, long) => (long ? Number(view.getBigUint64(at)) : view.getUint32(at));
+  const header = find("mdhd", 0, data.byteLength);
+  const long = view.getUint8(header) === 1;
+  const scale = view.getUint32(header + (long ? 20 : 12));
+  const parts = [];
+  let init = null;
+  for (let at = 0; at < data.byteLength; at += size(at)) {
+    if (name(at) !== "moof") continue;
+    init = init || data.slice(0, at);
+    const start = find("tfdt", at, at + size(at));
+    const end = at + size(at);
+    parts.push({ time: number(start + 4, view.getUint8(start) === 1) / scale, bytes: data.slice(at, end + size(end)) });
+  }
+  const { seconds } = CLIPS[file.split(".")[0]];
+  return { init, parts, end: seconds };
+}
 class Player {
   constructor({ media, loop = true, controls = "slider", silent = false, inside = [] }) {
     Object.assign(this, { media, loop, silent });
@@ -230,11 +262,98 @@ class Player {
   async load() {
     if (this.loading) return this.loading;
     return (this.loading = (async () => {
-      const file = query.has("remote") ? "https://scontent.cdninstagram.com/media/" + this.media : URL.createObjectURL(await (await fetch("/media/" + this.media)).blob());
+      const file = query.has("remote") ? "https://scontent.cdninstagram.com/media/" + this.media
+        : query.has("pieces") && CLIPS[this.media.split(".")[0]] ? await this.stream(Number(query.get("pieces")))
+        : URL.createObjectURL(await (await fetch("/media/" + this.media)).blob());
       this.video.src = file;
       this.video.preload = "auto";
       this.video.load();
     })());
+  }
+
+  // Instagram's player loads a long video in pieces, only as far as it needs
+  // them. When it runs out of loaded video while a later piece is there already,
+  // it skips ahead to that piece. Its own code knows: it replaced "currentTime"
+  // by a version that throws the later pieces away before it goes back. (All of
+  // this was seen in its code and on real reels.)
+  async stream(length) {
+    const { video } = this;
+    const name = this.media.replace(".mp4", "");
+    const [pictures, sound] = await Promise.all([pieces(`${name}.v.mp4`), pieces(`${name}.a.mp4`)]);
+    const source = new MediaSource();
+    const time = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime");
+    const now = () => time.get.call(video);
+    const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+    const ranges = ({ buffered }) => Array.from({ length: buffered.length }, (_, i) => [buffered.start(i), buffered.end(i)]);
+    const has = (t) => ranges(video).find(([from, to]) => t >= from && t < to);
+    const after = (t) => ranges(video).find(([from]) => from > t);
+    const skipAhead = () => {
+      const t = now(), here = has(t), next = after(t);
+      if (!next || (here && here[1] - t >= 1.5)) return;
+      counts.skipped++;
+      time.set.call(video, next[0] + 0.5);
+    };
+
+    const tracks = [];
+    const ready = () => tracks.length > 0 && source.readyState !== "closed"; // closed: the video got another file
+    const change = (track, fn) => (track.ready = track.ready.then(() => new Promise((done) => {
+      track.buffer.addEventListener("updateend", done, { once: true });
+      fn(track.buffer);
+    })).catch(() => {}));
+    const endOf = (track, t) => (ranges(track.buffer).find(([from, to]) => t >= from - 0.05 && t < to) || [t, t])[1];
+    let job = 0, loading = false;
+    const load = async () => {
+      const mine = ++job;
+      loading = true;
+      while (ready()) {
+        const t = now();
+        const wanted = tracks.filter((track) => endOf(track, t) < Math.min(t + length, track.end - 0.05));
+        if (!wanted.length) break;
+        await pause(fake.wait);
+        // The sound of a piece arrives a little before its pictures.
+        for (const track of wanted) {
+          await pause(30);
+          if (mine !== job || !ready()) return;
+          const at = now(), end = endOf(track, at);
+          const from = end === at ? at : end + 0.02; // the piece you are in, or the next one
+          await change(track, (buffer) => buffer.appendBuffer(track.parts.findLast((part) => part.time <= from).bytes));
+          skipAhead();
+        }
+      }
+      loading = false;
+      const complete = ready() && has(now()) && tracks.every((track) => endOf(track, now()) > track.end - 0.05 && !track.buffer.updating);
+      if (complete && source.readyState === "open") source.endOfStream();
+    };
+
+    source.addEventListener("sourceopen", async () => {
+      source.duration = pictures.end;
+      for (const [track, type] of [[sound, 'audio/mp4; codecs="mp4a.40.2"'], [pictures, 'video/mp4; codecs="avc1.640028"']]) {
+        tracks.push(Object.assign(track, { buffer: source.addSourceBuffer(type), ready: Promise.resolve() }));
+        change(track, (buffer) => buffer.appendBuffer(track.init));
+      }
+      load();
+    }, { once: true });
+    video.addEventListener("seeking", () => { if (ready()) load(); });
+    video.addEventListener("timeupdate", () => { if (ready() && !loading) load(); });
+    video.addEventListener("waiting", () => { if (ready()) { video.playbackRate = 0; skipAhead(); } });
+    if (!query.has("slow")) video.addEventListener("canplay", () => setTimeout(() => { if (video.playbackRate === 0) video.playbackRate = 1; }, 40));
+    const jumps = []; // one after the other
+    const jump = async () => {
+      const [t] = jumps;
+      if (ready() && !has(t) && after(t)) {
+        job++;
+        await Promise.all(tracks.map((track) => change(track, (buffer) => buffer.remove(t, Infinity))));
+      }
+      time.set.call(video, t);
+      jumps.shift();
+      if (jumps.length) jump();
+    };
+    Object.defineProperty(video, "currentTime", {
+      configurable: true,
+      get: () => (jumps.length ? jumps.at(-1) : now()),
+      set: (t) => { if (jumps.push(t) === 1) jump(); },
+    });
+    return URL.createObjectURL(source);
   }
   async play() { await this.load(); if (!this.started) { this.started = true; this.buffer(60); } return this.video.play().catch(() => {}); }
 
@@ -276,6 +395,7 @@ function toast(message) { document.body.append(el("div", { class: "igtoast" }, m
 const main = el("main", { role: "main" });
 document.body.append(main);
 const MEDIA = (query.get("media") || "a.mp4,b.mp4,c.mp4,d.mp4,e.mp4").split(",");
+const CLIPS = { a: { seconds: 20 }, b: { seconds: 15 }, c: { seconds: 12 }, d: { seconds: 10 }, e: { seconds: 8 } };
 const typing = (e) => /^(input|textarea)$/i.test(e.target.tagName);
 let leaving = new AbortController(); // fires when Instagram goes to another page
 const onKey = (fn) => document.addEventListener("keydown", fn, { signal: leaving.signal });
@@ -424,7 +544,7 @@ function goTo(path) {
   showPage();
 }
 
-window.fake = { site, counts, openDialog, openPostDialog, goTo };
+Object.assign(fake, { site, counts, openDialog, openPostDialog, goTo });
 </script>
 </body>
 </html>

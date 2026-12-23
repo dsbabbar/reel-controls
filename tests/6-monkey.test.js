@@ -4,23 +4,13 @@
 //
 // A failure prints its seed. Repeat it with: SEED=7 STEPS=200 node tests/run.js monkey
 
+const { dice } = require("./lib");
 const STEPS = Number(process.env.STEPS || 60);
 const SEEDS = process.env.SEED ? process.env.SEED.split(",").map(Number) : [1, 2, 4, 6];
 const PLACES = ["reels", "reels", "post", "reels", "feed"]; // which one depends on the seed
 const PATHS = { reels: "/reels/", post: "/p/Code0abc/", feed: "/" };
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const MEDIA = "a.mp4,b.mp4,c.mp4,d.mp4,e.mp4";
-
-// The same "random" numbers every time for the same seed.
-function dice(seed) {
-  let a = seed * 2654435761;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 for (const seed of SEEDS) {
   // Every second monkey has a slow connection: each jump has to load first.

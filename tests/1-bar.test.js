@@ -60,6 +60,168 @@ test("seek bar: click and drag", {}, async (s, check) => {
   await s.page.mouse.up();
 });
 
+// Instagram loads longer reels in pieces. Its player skips ahead when a later
+// piece is loaded and the one you want isn't, unless you jump the way it does.
+const LONG = "/reels/?pieces=3&media=a.mp4,b.mp4,c.mp4";
+const landed = (v, goal, slack = 1.2) => v.time > goal - 0.15 && v.time < goal + slack;
+
+test("longer reel: jumping forward and back on the seek bar", { path: LONG }, async (s, check) => {
+  await s.hover();
+  const track = await s.box("track");
+  for (const part of [0.75, 0.4, 0.9, 0.2, 0.6, 0.35, 0.05, 0.5]) {
+    await s.page.mouse.click(track.x + track.width * part, track.cy);
+    await s.sleep(120);
+    const { time = "" } = await s.bar();
+    check(`${part * 100}%: shows the new time at once`, Math.abs((time.match(/:(\d+)/) || [])[1] - 20 * part) < 1.3, time);
+    await s.sleep(650);
+    const v = await s.video();
+    check(`${part * 100}%: lands there`, landed(v, 20 * part) && !v.paused, v.time);
+  }
+});
+
+test("longer reel: jumping while paused", { path: LONG }, async (s, check) => {
+  await s.page.keyboard.press("k");
+  for (const key of ["7", "3", "9", "1", "6"]) {
+    await s.page.keyboard.press(key);
+    await s.sleep(700);
+    const v = await s.video();
+    check(`${key}: lands there`, landed(v, Number(key) * 2, 0.1) && v.paused, v.time);
+  }
+});
+
+test("longer reel: skipping back again and again", { path: LONG }, async (s, check) => {
+  await s.page.keyboard.press("9");
+  await s.sleep(700);
+  await s.page.keyboard.press("k");
+  const from = (await s.video()).time;
+  for (const wait of [30, 30, 600, 30, 600]) {
+    await s.page.keyboard.press("Shift+ArrowLeft");
+    await s.page.keyboard.press("Shift+ArrowLeft");
+    await s.sleep(wait);
+  }
+  check("ten times one second", Math.abs((await s.video()).time - (from - 10)) < 0.1, [from, (await s.video()).time]);
+});
+
+test("longer reel: dragging back and forth", { path: LONG }, async (s, check) => {
+  await s.hover();
+  const track = await s.box("track");
+  await s.page.mouse.move(track.x + track.width * 0.1, track.cy);
+  await s.page.mouse.down();
+  for (const part of [0.8, 0.3, 0.6, 0.15, 0.4]) {
+    await s.page.mouse.move(track.x + track.width * part, track.cy, { steps: 12 });
+    await s.sleep(500);
+    const v = await s.video();
+    check(`${part * 100}%: the picture follows and stands still`, Math.abs(v.time - 20 * part) < 0.1, v.time);
+  }
+  await s.page.mouse.up();
+  await s.sleep(500);
+  const v = await s.video();
+  check("goes on from there", landed(v, 8) && v.rate === 1 && !v.paused, [v.time, v.rate, v.paused]);
+});
+
+// The start is loaded, and so is a piece further on. Close to the end of the
+// first piece Instagram's player skips ahead as well.
+test("longer reel: jumping to the end of a loaded piece", { path: LONG }, async (s, check) => {
+  await s.page.keyboard.press("7");
+  await s.sleep(700);
+  const goal = (await s.page.evaluate(() => document.querySelector("video").buffered.end(0))) - 0.6;
+  await s.hover();
+  const track = await s.box("track");
+  await s.page.mouse.click(track.x + (track.width * goal) / 20, track.cy);
+  await s.sleep(900);
+  const v = await s.video();
+  check("lands there", landed(v, goal), [goal, v.time]);
+  await s.sleep(2500);
+  check("plays on from there", landed(await s.video(), goal + 2.5), [goal, (await s.video()).time]);
+});
+
+test("longer reel: Instagram runs out of loaded video", { path: LONG.replace("pieces=3", "pieces=6") }, async (s, check) => {
+  await s.sleep(500);
+  await s.page.keyboard.press("8");
+  await s.sleep(900);
+  await s.page.evaluate(() => { fake.wait = 2500; }); // the connection gets slow
+  await s.page.keyboard.press("0");
+  await s.sleep(300);
+  const loaded = () => s.page.evaluate(() => { const { buffered } = document.querySelector("video"); return { end: buffered.end(0), pieces: buffered.length }; });
+  check("a later piece is still there", (await loaded()).pieces === 2, await loaded());
+  await s.page.keyboard.press("]");
+  await s.page.keyboard.press("]");
+  await s.page.evaluate(() => { fake.wait = 60000; });
+  const skipped = await s.until(async () => (await s.video()).counts.skipped > 0, 9000);
+  check("Instagram skips ahead", skipped);
+  await s.sleep(400);
+  const { end } = await loaded();
+  let v = await s.video();
+  check("you go back to where you were", end > 4 && v.time > end - 2 && v.time < end + 0.2, [end, v.time]);
+  await s.page.evaluate(() => { fake.wait = 70; });
+  await s.page.keyboard.press("Shift+ArrowLeft");
+  await s.sleep(2500);
+  v = await s.video();
+  check("and it plays on from there", v.time > end + 0.5 && v.time < end + 5, [end, v.time]);
+});
+
+// The end of an older jump can be reported after the next one was asked for.
+test("longer reel: the end of an older jump comes late", { path: LONG }, async (s, check) => {
+  await s.sleep(1500);
+  await s.page.keyboard.press("7");
+  await s.sleep(700);
+  await s.page.keyboard.press("0");
+  await s.sleep(200);
+  const pieces = await s.page.evaluate(() => { const { buffered } = document.querySelector("video"); return Array.from({ length: buffered.length }, (_, i) => [buffered.start(i), buffered.end(i)]); });
+  check("the start and the later piece are both loaded", pieces.length === 2 && Math.abs(pieces[1][0] - 14) < 0.05, pieces);
+  await s.page.evaluate(() => {
+    const late = (e) => e.target.dispatchEvent(new Event("seeked"));
+    document.addEventListener("reel-controls:jump", late, { capture: true, once: true });
+  });
+  await s.hover();
+  const track = await s.box("track");
+  await s.page.mouse.click(track.x + track.width * (14.4 / 20), track.cy);
+  await s.sleep(500);
+  const v = await s.video();
+  check("the jump isn't taken for a mistake of Instagram", landed(v, 14.4), v.time);
+});
+
+test("longer reel: a jump that never begins is forgotten", { path: LONG }, async (s, check) => {
+  await s.page.evaluate(() => {
+    const ignore = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+    window.addEventListener("reel-controls:jump", ignore, { capture: true, once: true });
+  });
+  await s.hover();
+  await s.page.keyboard.press("9");
+  await s.sleep(100);
+  check("shows where it wants to go", (await s.bar()).time.startsWith("0:18"), (await s.bar()).time);
+  await s.sleep(1300);
+  check("but not forever", (await s.bar()).time.startsWith("0:01") || (await s.bar()).time.startsWith("0:02"), (await s.bar()).time);
+  const from = (await s.video()).time;
+  await s.page.keyboard.press("Shift+ArrowRight");
+  await s.sleep(400);
+  const v = await s.video();
+  check("the next jump starts from the real time", v.time > from + 1 && v.time < from + 2, [from, v.time]);
+});
+
+test("longer reel: a jump that doesn't load holds nothing up", { path: LONG }, async (s, check) => {
+  await s.page.evaluate(() => { fake.wait = 60000; });
+  await s.page.keyboard.press("8");
+  await s.sleep(100);
+  await s.page.keyboard.press("0");
+  await s.sleep(100);
+  check("shows the new time at once", (await s.bar()).time.startsWith("0:00"), (await s.bar()).time);
+  await s.sleep(500);
+  let v = await s.video();
+  check("the next jump goes to a loaded part", landed(v, 0) && !v.paused, v.time);
+  await s.hover();
+  const track = await s.box("track");
+  await s.page.mouse.move(track.x + track.width * 0.05, track.cy);
+  await s.page.mouse.down();
+  await s.page.mouse.move(track.x + track.width * 0.7, track.cy, { steps: 6 });
+  await s.sleep(150);
+  await s.page.mouse.move(track.x + track.width * 0.05, track.cy, { steps: 6 });
+  await s.page.mouse.up();
+  await s.sleep(500);
+  v = await s.video();
+  check("the same for dragging there and back", landed(v, 1) && v.rate === 1, [v.time, v.rate]);
+});
+
 test("seek bar on a slow connection", { path: "/reels/?slow=1" }, async (s, check) => {
   await s.hover();
   const t = await s.box("track");

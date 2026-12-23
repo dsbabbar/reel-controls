@@ -15,8 +15,10 @@
     if (!note) {
       note = {
         target: null, // where the newest jump should end up
-        sent: null, // the jump the browser is working on
+        sent: null, // the jump that is being carried out
         sentAt: 0,
+        begun: false, // the video really started moving to it
+        timer: 0, // sends a newer jump when that takes too long
         rate: 1, // the last speed we gave this video
         own: 1, // its own speed, when speeds aren't remembered
         frozen: false, // we stopped its clock while you drag the seek bar
@@ -56,33 +58,85 @@
   const lastMoment = (video) => Math.max(0, video.duration - 0.1);
   const canSeek = (video) => Number.isFinite(video.duration) && video.duration > 0;
 
+  /** The note, without a jump that didn't begin within a second: it never will. */
+  function jumpOf(video) {
+    const note = noteOf(video);
+    const lost = note.sent !== null && !note.begun && performance.now() - note.sentAt > 1000;
+    if (lost) note.target = note.sent = null;
+    return note;
+  }
+
+  const isJumping = (video) => video.seeking || jumpOf(video).sent !== null;
+
   /** The current time, or where a jump that is still loading will end up. */
   function time(video) {
-    const { target } = noteOf(video);
+    const { target } = jumpOf(video);
     return target === null ? video.currentTime : target;
   }
 
   // While one jump is loading, only the newest wish is kept. Dragging then
-  // shows as many pictures as the computer can keep up with.
+  // shows as many pictures as the computer can keep up with. But when loading
+  // takes long, the newest wish doesn't wait for it.
   function seek(video, seconds) {
     if (!canSeek(video)) return;
-    const note = noteOf(video);
     if (video === dragging) freeze(video);
+    const busy = isJumping(video);
+    const note = noteOf(video);
     note.target = clamp(seconds, 0, lastMoment(video));
-    const waited = performance.now() - note.sentAt;
-    if (!video.seeking || waited > 800) send(video, note);
+    clearTimeout(note.timer);
+    const wait = busy ? note.sentAt + (video === dragging ? 800 : 300) - performance.now() : 0;
+    if (wait > 0) note.timer = setTimeout(RC.guard("late jump", sendNewest), wait, video);
+    else send(video, note);
   }
 
+  function sendNewest(video) {
+    const note = jumpOf(video);
+    if (note.target !== null && note.target !== note.sent) send(video, note);
+  }
+
+  // The jump itself is made by page.js, the way Instagram does it. It can take a
+  // moment before the video really starts to move.
   function send(video, note) {
     note.sent = note.target;
     note.sentAt = performance.now();
-    video.currentTime = note.sent;
+    note.begun = false;
+    const jump = new CustomEvent("reel-controls:jump", { detail: note.sent, cancelable: true });
+    const nobody = video.dispatchEvent(jump);
+    if (nobody) video.currentTime = note.sent;
+  }
+
+  // Instagram's player can also skip ahead by itself on a slow connection: when
+  // it runs out of loaded video and a later piece is there already, because you
+  // jumped forward and back. You would miss everything in between, so go back.
+  function onSeeking(video) {
+    const note = jumpOf(video);
+    const to = video.currentTime;
+    if (note.sent !== null && Math.abs(to - note.sent) < 0.05) {
+      note.begun = true; // our own jump
+      return;
+    }
+    const from = note.target === null ? note.shown : note.target;
+    if (from === null || !skippedAhead(video, from, to)) return;
+    RC.log(`Instagram skipped from ${from.toFixed(1)} to ${to.toFixed(1)} in ${RC.nameOf(video)}`);
+    if (!RC.budget(video, "skipping ahead", 4, 4000)) return;
+    note.target = from;
+    send(video, note);
+  }
+
+  /** It always lands at the start of a loaded piece that begins after `from`. */
+  function skippedAhead({ buffered }, from, to) {
+    for (let i = 0; i < buffered.length; i++) {
+      const start = buffered.start(i);
+      if (from < start && to >= start && to < start + 0.75) return true;
+    }
+    return false;
   }
 
   function onSeeked(video) {
-    const note = noteOf(video);
-    if (note.target !== null && note.target !== note.sent) send(video, note);
-    else note.target = note.sent = null;
+    const note = jumpOf(video);
+    if (note.sent !== null && !note.begun) return; // that was an older one
+    if (note.target === note.sent) note.target = note.sent = null;
+    else sendNewest(video);
   }
 
   /** The element got a different video, or lost the one it had. */
@@ -122,7 +176,10 @@
   function endDrag() {
     const video = dragging;
     dragging = null;
-    if (video) unfreeze(video);
+    if (!video) return;
+    unfreeze(video);
+    const { target, sent } = noteOf(video);
+    if (target !== sent) seek(video, target); // where you let go, now without the long wait
   }
 
   // ---------------------------------------------------------------------------
@@ -194,7 +251,7 @@
 
   function stepFrame(video, direction) {
     if (!video.paused) video.pause();
-    if (video.seeking) return; // one at a time, so holding the key stays smooth
+    if (isJumping(video)) return; // one at a time, so holding the key stays smooth
     const { shown } = noteOf(video);
     const frame = noteOf(video).frame || 1 / 30;
     const at = video.currentTime;
@@ -357,6 +414,7 @@
     time,
     seek,
     seekBy,
+    onSeeking,
     onSeeked,
     onEmptied,
     startDrag,

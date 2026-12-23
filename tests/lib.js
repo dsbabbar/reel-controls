@@ -1,7 +1,8 @@
 // Helpers for the tests: starts Chromium with the extension on the fake
 // Instagram page and reads what is going on.
 //
-// Set EXT=/some/other/folder to run the same tests against another version.
+// Set EXT=/some/other/folder to run the same tests against another version, and
+// PIECES=4 to run them with videos that load in pieces, 4 seconds ahead.
 
 const { chromium } = require("playwright");
 const { execFileSync, spawn } = require("child_process");
@@ -48,6 +49,29 @@ async function makeMedia() {
       });
     })
   );
+  await makePieces();
+}
+
+// The same clips cut into pieces, sound and pictures apart, like Instagram
+// sends its longer videos.
+async function makePieces() {
+  const run = (args) => new Promise((resolve, reject) => {
+    spawn("ffmpeg", ["-loglevel", "error", "-y", ...args], { stdio: "inherit" }).on("exit", (code) => (code ? reject(new Error("ffmpeg failed")) : resolve()));
+  });
+  await Promise.all(["a", "b", "c", "d", "e"].map(async (name) => {
+    const { fps } = CLIPS[`${name}.mp4`];
+    const from = ["-i", path.join(MEDIA, `${name}.mp4`)];
+    for (const [file, args] of [
+      [`${name}.v.mp4`, ["-an", "-c:v", "libx264", "-preset", "veryfast", "-bf", "0", "-g", String(fps), "-sc_threshold", "0", "-movflags", "+frag_keyframe+empty_moov+default_base_moof"]],
+      [`${name}.a.mp4`, ["-vn", "-c:a", "copy", "-movflags", "+empty_moov+default_base_moof", "-frag_duration", "1000000"]],
+    ]) {
+      const done = path.join(MEDIA, file);
+      if (fs.existsSync(done)) continue;
+      const unfinished = `${done}.${process.pid}.mp4`;
+      await run([...from, ...args, unfinished]);
+      fs.renameSync(unfinished, done);
+    }
+  }));
 }
 
 async function sendVideo(route, delay = 0) {
@@ -122,6 +146,7 @@ class Session {
   }
 
   async goto(where) {
+    if (process.env.PIECES && !/[?&](pieces|remote)\b/.test(where)) where += `${where.includes("?") ? "&" : "?"}pieces=${process.env.PIECES}`;
     await this.page.goto("https://www.instagram.com" + where);
     const playing = () => this.page.evaluate(() => [...document.querySelectorAll("video")].some((v) => !v.paused && v.readyState > 2));
     if (!(await this.until(playing, 20000))) throw new Error("no video is playing");
@@ -165,7 +190,7 @@ class Session {
       const icon = p && p.speaker && p.speaker.querySelector("svg");
       return {
         index: all.indexOf(v), paused: v.paused, sound: !v.muted && v.volume > 0, muted: v.muted, volume: Math.round(v.volume * 100) / 100,
-        rate: v.playbackRate, time: v.currentTime, duration: v.duration, x: r.x, y: r.y, w: r.width, h: r.height,
+        rate: v.playbackRate, time: v.currentTime, seeking: v.seeking, duration: v.duration, x: r.x, y: r.y, w: r.width, h: r.height,
         icon: icon && icon.getAttribute("aria-label"), site: fake.site.audio, siteVolume: Math.round(fake.site.volume * 100) / 100,
         saved: localStorage.getItem("ig_volume_settings"), counts: JSON.parse(JSON.stringify(fake.counts)),
       };
@@ -275,4 +300,15 @@ class Session {
   }
 }
 
-module.exports = { Session, makeMedia, CLIPS, EXT, chromium, execFileSync };
+// The same "random" numbers every time for the same seed.
+function dice(seed) {
+  let a = seed * 2654435761;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+module.exports = { Session, makeMedia, dice, CLIPS, EXT, chromium, execFileSync };

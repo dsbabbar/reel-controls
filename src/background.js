@@ -24,12 +24,14 @@ async function startInOpenTabs() {
   if (started) return;
   await chrome.storage.session.set({ started: true });
   await moveOldMemory();
-  const [{ matches, js, css }] = chrome.runtime.getManifest().content_scripts;
-  for (const tab of await chrome.tabs.query({ url: matches, discarded: false })) {
+  const scripts = chrome.runtime.getManifest().content_scripts;
+  for (const tab of await chrome.tabs.query({ url: scripts[0].matches, discarded: false })) {
     const target = { tabId: tab.id };
     try {
-      await chrome.scripting.insertCSS({ target, files: css });
-      await chrome.scripting.executeScript({ target, files: js });
+      for (const { js, css, world = "ISOLATED" } of scripts) {
+        if (css) await chrome.scripting.insertCSS({ target, files: css });
+        await chrome.scripting.executeScript({ target, files: js, world });
+      }
     } catch {
       // A tab that is closing or shows an error page. It gets the bar on its next load.
     }
