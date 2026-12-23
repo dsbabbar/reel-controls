@@ -118,6 +118,36 @@ test("never takes the focus and never reaches Instagram", {}, async (s, check) =
   check("Instagram saw no clicks", v.counts.catcher === 0 && v.counts.like === 0, v.counts);
 });
 
+test("the bar never steals a click from Instagram", {}, async (s, check) => {
+  // The mouse rests where the bar will open. The wheel hides the bar, and then
+  // you click without moving the mouse first.
+  await s.click("next");
+  await s.page.mouse.wheel(0, 120);
+  await s.until(async () => (await s.video()).index === 1);
+  await s.sleep(1000);
+  await s.page.mouse.down();
+  await s.sleep(90);
+  await s.page.mouse.up();
+  await s.sleep(700);
+  let v = await s.video();
+  check("the click paused the reel", v.paused && v.counts.catcher === 1, [v.paused, v.counts.catcher]);
+  check("and the bar opened after it", (await s.bar()).mode === "bar");
+  await s.click("play");
+
+  // Press and hold on the video for 2x, and let go on the bar.
+  await s.hover();
+  await s.page.mouse.down();
+  await s.sleep(700);
+  check("2x while holding", (await s.video()).rate === 2);
+  const b = await s.box("speed");
+  await s.page.mouse.move(b.cx, b.cy, { steps: 3 });
+  await s.page.mouse.up();
+  await s.sleep(200);
+  v = await s.video();
+  check("normal again after letting go on the bar", v.rate === 1, v.rate);
+  check("and that was not a click on the bar", !(await s.bar()).menuOpen);
+});
+
 test("the wheel over the bar scrolls Instagram", {}, async (s, check) => {
   await s.click("sound");
   let v = await s.video();
@@ -174,4 +204,83 @@ test("volume slider opens without moving anything", {}, async (s, check) => {
   await s.page.mouse.move(r.cx - 120, r.cy - 80);
   await s.sleep(600);
   check("closes when you leave", !(await s.bar()).volumeOpen);
+});
+
+test("the volume slider: clicks, a touchpad, and all the way down", {}, async (s, check) => {
+  await s.click("sound");
+  await s.sleep(150);
+  const r = await s.box("volume");
+  const go = (part) => s.page.mouse.move(r.cx, r.y + r.height * (1 - part), { steps: 4 });
+  const click = async (part) => {
+    await go(part);
+    await s.page.mouse.down();
+    await s.sleep(50);
+    await s.page.mouse.up();
+  };
+  const volume = async () => (await s.video()).volume;
+  await click(0.5);
+  await s.sleep(700);
+  check("stays open while the mouse is on it", (await s.bar()).volumeOpen);
+  await click(0.3);
+  await s.sleep(150);
+  let v = await s.video();
+  check("so the next click counts too", Math.abs(v.volume - 0.3) < 0.02 && !v.paused && v.counts.catcher === 0, v);
+
+  const from = await volume();
+  for (const size of [1, 2, 4, 8, 14, 20, 24, 22, 18, 14, 10, 8, 6, 4, 3, 2, 1]) {
+    await s.page.mouse.wheel(0, -size);
+    await s.sleep(16);
+  }
+  await s.sleep(100);
+  const change = (await volume()) - from;
+  check("a small swipe on a touchpad is a small change", change > 0.05 && change < 0.12, change);
+  const before = await volume();
+  for (let i = 0; i < 5; i++) await s.page.mouse.wheel(3, 0);
+  await s.sleep(100);
+  check("a sideways swipe changes nothing", (await volume()) === before, [before, await volume()]);
+  await s.page.mouse.wheel(0, 120);
+  await s.sleep(100);
+  check("one notch of a wheel is 5%", Math.abs(before - (await volume()) - 0.05) < 0.001, [before, await volume()]);
+
+  const chosen = await volume();
+  await go(chosen);
+  await s.page.mouse.down();
+  await s.page.mouse.move(r.cx, r.y + r.height + 10, { steps: 8 });
+  await s.page.mouse.up();
+  await s.sleep(300);
+  check("all the way down is muted", (await s.video()).muted);
+  await s.page.keyboard.press("m");
+  await s.sleep(400);
+  v = await s.video();
+  check("and sound on again brings the old volume back", !v.muted && Math.abs(v.volume - chosen) < 0.02, [v.volume, chosen]);
+});
+
+test("pop-ups can be reached when only a strip of the video is left", { path: "/" }, async (s, check) => {
+  await s.page.evaluate(() => scrollBy({ top: document.querySelector("video").getBoundingClientRect().bottom - 130, behavior: "instant" }));
+  await s.sleep(300);
+  const x = await s.page.evaluate(() => { const r = document.querySelector("video").getBoundingClientRect(); return r.x + r.width / 2; });
+  await s.page.mouse.move(x - 5, 30);
+  await s.page.mouse.move(x, 30);
+  await s.until(async () => (await s.bar()).mode === "bar");
+  await s.sleep(200);
+  check("bar on the strip", (await s.bar()).bottom < 130, await s.bar());
+  const speaker = await s.box("sound");
+  await s.page.mouse.move(speaker.cx, speaker.cy, { steps: 3 });
+  await s.sleep(200);
+  const slider = await s.box("volume");
+  check("volume slider", slider.height > 80 && slider.y >= 0 && slider.y + slider.height <= 820, slider);
+  const speed = await s.box("speed");
+  await s.page.mouse.click(speed.cx, speed.cy);
+  await s.sleep(100);
+  const menu = await s.box("menu");
+  check("speed menu", menu.height > 80 && menu.y >= 0 && menu.y + menu.height <= 820, menu);
+  await s.page.mouse.click(menu.x + menu.width * 0.25, menu.y + menu.height - 18);
+  await s.sleep(150);
+  check("and its last button works", (await s.page.evaluate(() => document.querySelector("video").playbackRate)) === 1.25);
+});
+
+test("pages from right to left", { path: "/?rtl=1", scrollbars: true }, async (s, check) => {
+  const v = await s.hover();
+  const b = await s.bar();
+  check("the bar is where the video is", Math.abs(b.stage.x - v.x) < 1 && Math.abs(b.stage.w - v.w) < 1, [b.stage, v.x, v.w]);
 });

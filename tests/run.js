@@ -9,6 +9,7 @@ const { Session, makeMedia, EXT } = require("./lib");
 
 const wanted = (process.argv[2] || "").toLowerCase();
 const jobs = Number(process.env.JOBS || 3);
+const hasDiary = fs.existsSync(path.join(EXT, "src/log.js")); // version 1 had none
 const tests = [];
 let file = "";
 global.test = (name, options, body) => tests.push({ file, name, options, body });
@@ -36,10 +37,11 @@ for (file of fs.readdirSync(__dirname).filter((f) => f.endsWith(".test.js"))) re
         s = await Session.open(t.options);
         await t.body(s, check);
         check("no errors in the console", !s.problems.length, s.problems.slice(0, 3));
-        if (!process.env.EXT && !t.options.noReport) {
-          const diary = await s.report().catch(() => "no answer");
-          const errors = String(diary).split("\n").filter((l) => /ERROR|no answer|gave up/.test(l));
-          check("no errors in the diary", !errors.length, errors.slice(0, 3));
+        if (hasDiary && !t.options.noReport) {
+          const diary = String(await s.report().catch(() => "no answer")).split("\n");
+          const wrong = diary.findIndex((l) => /ERROR|no answer|gave up/.test(l));
+          check("no errors in the diary", wrong < 0, diary[wrong]);
+          if (wrong >= 0) lines.push(...diary.slice(Math.max(0, wrong - 30), wrong + 5));
         }
       } catch (error) {
         bad += 1;

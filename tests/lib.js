@@ -22,23 +22,27 @@ const CLIPS = {
   "d.mp4": { fps: 25, seconds: 10 },
   "e.mp4": { fps: 30, seconds: 8 },
   "silent.mp4": { fps: 30, seconds: 9, silent: true },
+  // Some pictures are missing, so the one before them lasts twice as long.
+  "gaps.mp4": { fps: 30, seconds: 9, silent: true, filter: "select='mod(n,5)-3'" },
   "long.mp4": { fps: 1, seconds: 4500, silent: true, source: "color=c=navy" },
 };
 
 async function makeMedia() {
   fs.mkdirSync(MEDIA, { recursive: true });
   await Promise.all(
-    Object.entries(CLIPS).map(([name, { fps, seconds, silent, source = "testsrc2" }]) => {
+    Object.entries(CLIPS).map(([name, { fps, seconds, silent, filter, source = "testsrc2" }]) => {
       const file = path.join(MEDIA, name);
       if (fs.existsSync(file)) return null;
+      const unfinished = `${file}.${process.pid}.mp4`; // two test runs may start together
       const sound = silent ? [] : ["-f", "lavfi", "-i", `sine=frequency=330:duration=${seconds}`];
       const args = ["-loglevel", "error", "-y", "-f", "lavfi", "-i", `${source}${source.includes("=") ? ":" : "="}size=360x640:rate=${fps}:duration=${seconds}`, ...sound,
+        ...(filter ? ["-vf", filter, "-fps_mode", "vfr"] : []),
         "-c:v", "libx264", "-preset", "veryfast", "-g", String(fps), "-pix_fmt", "yuv420p", ...(silent ? [] : ["-c:a", "aac", "-shortest"]),
-        "-movflags", "+faststart", `${file}.part.mp4`];
+        "-movflags", "+faststart", unfinished];
       return new Promise((resolve, reject) => {
         spawn("ffmpeg", args, { stdio: "inherit" }).on("exit", (code) => {
           if (code) return reject(new Error("ffmpeg failed"));
-          fs.renameSync(`${file}.part.mp4`, file);
+          fs.renameSync(unfinished, file);
           resolve();
         });
       });
@@ -46,7 +50,8 @@ async function makeMedia() {
   );
 }
 
-function sendVideo(route) {
+async function sendVideo(route, delay = 0) {
+  if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
   const name = path.basename(new URL(route.request().url()).pathname);
   const body = fs.readFileSync(path.join(MEDIA, name));
   const headers = { "Content-Type": "video/mp4", "Accept-Ranges": "bytes", "Access-Control-Allow-Origin": "https://www.instagram.com" };
@@ -57,6 +62,15 @@ function sendVideo(route) {
   headers["Content-Range"] = `bytes ${from}-${to}/${body.length}`;
   return route.fulfill({ status: 206, headers, body: body.subarray(from, to + 1) });
 }
+
+// Playwright's own evaluate counts as a click for Chrome, which switches off
+// the rule that a page can't make sound before the first click. This one doesn't.
+const quietly = (cdp) => async (fn, arg) => {
+  const expression = `(${fn})(${JSON.stringify(arg)})`;
+  const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: false });
+  if (exceptionDetails) throw new Error((exceptionDetails.exception && exceptionDetails.exception.description) || exceptionDetails.text);
+  return result.value;
+};
 
 // The same button in version 2 and in the old version 1.
 const PARTS = {
@@ -70,6 +84,7 @@ const PARTS = {
   shot: [".bar .shot", ".rc-shot"],
   pip: [".bar .pip", ".rc-pip"],
   full: [".bar .full", ".rc-fs"],
+  menu: [".bar .menu", ".rc-menu"],
   track: [".bar .track", ".rc-rail"],
   volume: [".bar .volume .vrail", ".rc-vol"],
 };
@@ -84,13 +99,15 @@ class Session {
       headless: true,
       acceptDownloads: true,
       viewport: options.viewport || { width: 1440, height: 820 },
+      hasTouch: !!options.touch,
+      ignoreDefaultArgs: options.scrollbars ? ["--hide-scrollbars"] : [],
       args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
     });
     const html = fs.readFileSync(PAGE, "utf8");
     await s.ctx.route("https://www.instagram.com/**", (route) =>
       /\/media\//.test(route.request().url()) ? sendVideo(route) : route.fulfill({ contentType: "text/html", body: html })
     );
-    await s.ctx.route("https://scontent.cdninstagram.com/**", sendVideo);
+    await s.ctx.route("https://scontent.cdninstagram.com/**", (route) => sendVideo(route, options.delay));
     s.sw = s.ctx.serviceWorkers()[0] || (await s.ctx.waitForEvent("serviceworker"));
     if (options.settings) await s.sw.evaluate((x) => chrome.storage.sync.set(x), options.settings);
     if (options.memory) await s.sw.evaluate((x) => chrome.storage.local.set(x), options.memory);
@@ -98,6 +115,7 @@ class Session {
     await s.page.bringToFront(); // or Chrome refuses full screen
     s.page.on("pageerror", (e) => s.problems.push(e.message));
     s.page.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && s.problems.push(m.text()));
+    if (options.untouched) s.page.evaluate = quietly(await s.ctx.newCDPSession(s.page));
     if (options.before) await s.page.addInitScript(options.before);
     await s.goto(options.path || "/reels/");
     return s;
@@ -105,7 +123,8 @@ class Session {
 
   async goto(where) {
     await this.page.goto("https://www.instagram.com" + where);
-    await this.page.waitForFunction(() => [...document.querySelectorAll("video")].some((v) => !v.paused && v.readyState > 2));
+    const playing = () => this.page.evaluate(() => [...document.querySelectorAll("video")].some((v) => !v.paused && v.readyState > 2));
+    if (!(await this.until(playing, 20000))) throw new Error("no video is playing");
     await this.sleep(250);
   }
 
@@ -153,6 +172,10 @@ class Session {
     });
   }
 
+  isFull() {
+    return this.page.evaluate(() => !!document.fullscreenElement);
+  }
+
   /** What our bar looks like right now. */
   bar() {
     return this.page.evaluate(() => {
@@ -177,7 +200,12 @@ class Session {
   }
 
   async box(name) {
-    const b = await this.part(name).boundingBox();
+    const b = await this.page.evaluate(([ours, old]) => {
+      const host = document.querySelector("[data-reel-controls]");
+      const el = host ? host.shadowRoot.querySelector(ours) : document.querySelector(old);
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    }, PARTS[name]);
     return { ...b, cx: b.x + b.width / 2, cy: b.y + b.height / 2 };
   }
 
@@ -201,6 +229,31 @@ class Session {
     await this.sleep(40);
     await this.page.mouse.up();
     await this.sleep(120);
+  }
+
+  /**
+   * Presses several keys while the page is busy, like on a slow computer. They
+   * all arrive together, before the page can react to the first one.
+   */
+  async pressTogether(...keys) {
+    const cdp = await this.ctx.newCDPSession(this.page);
+    const busy = this.page.evaluate(() => {
+      const end = performance.now() + 200;
+      while (performance.now() < end);
+    });
+    await this.sleep(60);
+    const sent = [];
+    for (const name of keys) {
+      const shift = name.startsWith("Shift+");
+      const key = name.replace("Shift+", "");
+      const text = key.length === 1 && !shift ? key : undefined;
+      const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
+      for (const type of ["keyDown", "keyUp"]) {
+        sent.push(cdp.send("Input.dispatchKeyEvent", { type, key, code, modifiers: shift ? 8 : 0, text: type === "keyDown" ? text : undefined }));
+      }
+    }
+    await Promise.all([busy, ...sent]);
+    await cdp.detach();
   }
 
   /** Scrolls to the next reel with the wheel, with the mouse beside the video. */

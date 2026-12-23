@@ -210,3 +210,68 @@ test("small previews in a profile grid get no bar", { path: "/someone/reels/" },
   await s.page.keyboard.press("k");
   check("no keys", !(await s.video()).paused);
 });
+
+test("small window: Instagram's own volume slider can still be used", { viewport: { width: 760, height: 700 } }, async (s, check) => {
+  await s.hover();
+  const boxes = () =>
+    s.page.evaluate(() => {
+      const [p] = fake.site.players;
+      const at = (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, top: r.top, h: r.height }; };
+      return { speaker: at(p.speaker), rail: at(p.rail) };
+    });
+  const { speaker } = await boxes();
+  await s.page.mouse.move(speaker.x, speaker.y, { steps: 6 });
+  await s.sleep(400);
+  const { rail } = await boxes();
+  check("their slider is open", rail.h > 70, rail);
+  check("our bar makes room", (await s.bar()).mode === "line", (await s.bar()).mode);
+  await s.page.mouse.move(rail.x, rail.top + rail.h * 0.25, { steps: 8 });
+  await s.sleep(100);
+  await s.page.mouse.down();
+  await s.sleep(60);
+  await s.page.mouse.up();
+  await s.sleep(400);
+  const v = await s.video();
+  check("a click on it sets the volume", v.sound && Math.abs(v.volume - 0.75) < 0.03, v);
+  check("and does nothing else", !v.paused && !(await s.isFull()));
+  await s.hover();
+  check("the bar comes back on the video", (await s.bar()).mode === "bar", (await s.bar()).mode);
+});
+
+test("the bar never lies on top of the page's navigation or a menu", { path: "/", viewport: { width: 600, height: 640 }, settings: { showMode: "always" } }, async (s, check) => {
+  await s.page.evaluate(() => {
+    window.clicked = [];
+    const add = (role, css, names) => {
+      const box = document.createElement("div");
+      box.setAttribute("role", role);
+      box.style.cssText = `position:fixed;background:#222;z-index:9;${css}`;
+      for (const name of names) {
+        const item = document.createElement("div");
+        item.textContent = name;
+        item.style.cssText = "padding:14px;flex:1";
+        item.onclick = () => clicked.push(name);
+        box.append(item);
+      }
+      document.body.append(box);
+      return box;
+    };
+    add("navigation", "left:0;right:0;bottom:0;height:48px;display:flex", ["Home", "Reels", "Profile"]);
+    window.openMenu = () => (window.menu = add("menu", "right:20px;bottom:60px;width:260px", ["Report", "Share", "Copy link", "Embed", "About"]));
+  });
+  await s.sleep(900);
+  let b = await s.bar();
+  check("the bar is above the navigation", b.mode === "bar" && b.bottom <= 592, [b.mode, b.bottom]);
+  await s.page.mouse.click(300, 616);
+  check("which can be clicked", (await s.page.evaluate(() => clicked.join())) === "Reels", await s.page.evaluate(() => clicked.join()));
+  await s.page.mouse.move(20, 20);
+  await s.page.evaluate(() => openMenu());
+  await s.sleep(1300);
+  b = await s.bar();
+  check("no bar on top of a menu", b.mode !== "bar", b.mode);
+  const at = await s.page.evaluate(() => { const r = menu.lastChild.getBoundingClientRect(); return [r.x + 40, r.y + r.height / 2]; });
+  await s.page.mouse.click(at[0], at[1]);
+  check("so everything in it can be clicked", (await s.page.evaluate(() => clicked.join())) === "Reels,About", await s.page.evaluate(() => clicked.join()));
+  await s.page.evaluate(() => menu.remove());
+  await s.sleep(1300);
+  check("back when it is closed", (await s.bar()).mode === "bar", (await s.bar()).mode);
+});

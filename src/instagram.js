@@ -156,6 +156,8 @@
     return null;
   }
 
+  const small = (el) => !!el && el.offsetWidth <= 64;
+
   /**
    * Instagram's speaker button and volume slider for this video.
    * state: "on", "off", "none" (the video has no sound) or null (can't tell).
@@ -169,7 +171,6 @@
       const y = r.top + r.height / 2;
       return x > v.left - 60 && x < v.right + 60 && y > v.top - 60 && y < v.bottom + 60;
     };
-    const small = (el) => el && el.offsetWidth <= 64;
     const slider =
       [...card.querySelectorAll('[role=slider][aria-orientation="vertical"]')].find((el) => near(el.parentElement)) ||
       null;
@@ -190,6 +191,14 @@
       state = null;
     }
     return { button, slider, state };
+  }
+
+  /** Is this point on Instagram's speaker, or on the slider that unfolds from it? */
+  function isSoundBox(x, y, video) {
+    const el = under(x, y)[0];
+    if (!el || el.offsetWidth > 64) return false;
+    const { button, slider } = soundControls(video);
+    return !!slider && [slider, button, slider.parentElement].some((part) => small(part) && part.contains(el));
   }
 
   /** The volume Instagram itself saved, or null. */
@@ -220,10 +229,21 @@
   const CONTROLS =
     "a[href],button,input,textarea,[role=button],[role=link],[role=slider],[role=textbox],[contenteditable=true]";
 
+  /** Something that lies over the video here without being part of its player. */
+  function coverIn(video, area, top, bottom) {
+    for (const y of [bottom - 4, (top + bottom) / 2, top + 4]) {
+      for (const part of [0.08, 0.5, 0.92]) {
+        const el = under(area.left + area.width * part, y)[0];
+        if (el && !partOfPlayer(el, video)) return el;
+      }
+    }
+    return null;
+  }
+
   /**
    * How far the bar must move up so it doesn't sit on Instagram's buttons,
-   * caption or reply box. Its speaker is ignored: the bar has its own, and the
-   * two always agree.
+   * caption or reply box, or null if there is no room for it. Its speaker is
+   * ignored: the bar has its own, and the two always agree.
    */
   function liftFor(video, area, height) {
     const { button, slider } = soundControls(video);
@@ -244,8 +264,18 @@
       if (r.bottom <= floor - height) break;
       floor = Math.min(floor, r.top);
     }
-    const lift = Math.round(area.bottom - floor);
-    return lift > area.height * 0.45 ? 0 : lift;
+    if (area.bottom - floor > area.height * 0.45) floor = area.bottom;
+
+    // The page can also have something over the video, such as the navigation at
+    // the bottom of a narrow window, or a menu. Never put the bar on top of that.
+    for (let i = 0; i < 3; i++) {
+      let cover = coverIn(video, area, floor - height, floor);
+      if (!cover) return Math.round(area.bottom - floor);
+      while (cover.parentElement && !cover.parentElement.contains(video)) cover = cover.parentElement;
+      floor = Math.min(floor - 1, box(cover).top);
+      if (area.bottom - floor > area.height * 0.45) break;
+    }
+    return null;
   }
 
   /** The list this video scrolls in. */
@@ -284,6 +314,7 @@
     isUncovered,
     mainVideo,
     soundControls,
+    isSoundBox,
     savedVolume,
     suggestVolume,
     liftFor,

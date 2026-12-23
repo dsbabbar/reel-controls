@@ -161,3 +161,57 @@ test("shortcuts switched off", { settings: { shortcuts: false } }, async (s, che
   check("keys do nothing", !v.paused && v.time < 5, v);
   check("Instagram gets them", v.counts.keys.join() === "k,5", v.counts.keys);
 });
+
+test("one picture at a time when some last longer than others", { path: "/reels/?media=gaps.mp4,a.mp4" }, async (s, check) => {
+  await s.hover();
+  await s.sleep(700);
+  await s.page.evaluate(() => {
+    const v = document.querySelector("video");
+    const see = (now, info) => { window.shown = info.mediaTime; v.requestVideoFrameCallback(see); };
+    v.requestVideoFrameCallback(see);
+  });
+  await s.page.keyboard.press("3");
+  await s.sleep(200);
+  const frame = () => s.page.evaluate(() => Math.round(shown * 30));
+  const go = async (key, times) => {
+    const seen = [];
+    for (let i = 0; i < times; i++) {
+      await s.page.keyboard.press(key);
+      await s.sleep(110);
+      seen.push(await frame());
+    }
+    return seen;
+  };
+  const forward = await go(".", 14);
+  const steps = forward.slice(1).map((n, i) => n - forward[i]);
+  check("forward: never stuck, and never skips one", steps.every((n, i) => n <= 2 && (n > 0 || steps[i + 1] !== 0)) && forward.at(-1) - forward[0] >= 11, forward);
+  const back = await go(",", 8);
+  check("back: one picture per press", back.slice(1).every((n, i) => back[i] - n === 1 || back[i] - n === 2), back);
+});
+
+test("another video in the same element", { path: "/reels/?media=c.mp4,a.mp4", settings: { rememberSpeed: false } }, async (s, check) => {
+  await s.hover();
+  await s.sleep(600);
+  await s.page.keyboard.press("]");
+  await s.sleep(100);
+  check("1.25x", (await s.video()).rate === 1.25);
+  await s.page.evaluate(async () => { // 60 pictures a second first, 25 now
+    const v = document.querySelector("video");
+    v.src = URL.createObjectURL(await (await fetch("/media/d.mp4")).blob());
+    v.load();
+    await v.play();
+    const see = (now, info) => { window.shown = info.mediaTime; v.requestVideoFrameCallback(see); };
+    v.requestVideoFrameCallback(see);
+  });
+  await s.sleep(900);
+  check("a speed for one reel ends with that reel", (await s.video()).rate === 1 && (await s.bar()).speed === "1x", [(await s.video()).rate, (await s.bar()).speed]);
+  await s.page.keyboard.press("3");
+  await s.sleep(200);
+  const seen = [];
+  for (let i = 0; i < 8; i++) {
+    await s.page.keyboard.press(".");
+    await s.sleep(110);
+    seen.push(await s.page.evaluate(() => Math.round(shown * 25)));
+  }
+  check("one picture per press", seen.slice(1).every((n, i) => n - seen[i] === 1), seen);
+});

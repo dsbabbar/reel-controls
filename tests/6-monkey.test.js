@@ -5,7 +5,9 @@
 // A failure prints its seed. Repeat it with: SEED=7 STEPS=200 node tests/run.js monkey
 
 const STEPS = Number(process.env.STEPS || 60);
-const SEEDS = process.env.SEED ? process.env.SEED.split(",").map(Number) : [1, 2, 3];
+const SEEDS = process.env.SEED ? process.env.SEED.split(",").map(Number) : [1, 2, 4, 6];
+const PLACES = ["reels", "reels", "post", "reels", "feed"]; // which one depends on the seed
+const PATHS = { reels: "/reels/", post: "/p/Code0abc/", feed: "/" };
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const MEDIA = "a.mp4,b.mp4,c.mp4,d.mp4,e.mp4";
 
@@ -22,20 +24,31 @@ function dice(seed) {
 
 for (const seed of SEEDS) {
   // Every second monkey has a slow connection: each jump has to load first.
-  test(`monkey ${seed}`, { path: `/reels/?media=${MEDIA}${seed % 2 ? "" : "&slow=1"}` }, async (s, check) => {
+  const place = process.env.PLACE || PLACES[seed % PLACES.length];
+  const path = `${PATHS[place]}?media=${MEDIA}${seed % 2 ? "" : "&slow=1"}`;
+  test(`monkey ${seed}, ${place}`, { path }, async (s, check) => {
     const roll = dice(seed);
     const pick = (list) => list[Math.floor(roll() * list.length)];
     const want = { sound: false, level: 1, speed: 1, paused: false, index: 0 };
     const done = [];
 
-    const key = (k) => s.page.keyboard.press(k);
+    const key = async (k) => {
+      // Outside Reels some keys only count with the mouse on the video.
+      if (place !== "reels") await onVideo();
+      await s.page.keyboard.press(k);
+    };
     const beside = () => s.page.mouse.move(30 + roll() * 200, 300 + roll() * 400);
     const onVideo = async () => {
       const v = await s.video();
-      await s.page.mouse.move(v.x + v.w * (0.2 + roll() * 0.6), v.y + v.h * (0.1 + roll() * 0.5), { steps: 2 });
+      const top = Math.max(0, v.y);
+      const height = Math.min(s.page.viewportSize().height, v.y + v.h) - top;
+      await s.page.mouse.move(v.x + v.w * (0.2 + roll() * 0.6), top + height * (0.1 + roll() * 0.5), { steps: 2 });
     };
+    // The last video to scroll to. The third post in the feed has several slides,
+    // and there the arrow keys show the next slide.
+    const last = place === "feed" ? 1 : 4;
     const goTo = async (step, how) => {
-      const next = Math.max(0, Math.min(4, want.index + step));
+      const next = Math.max(0, Math.min(last, want.index + step));
       await how();
       if (next !== want.index) {
         want.index = next;
@@ -44,6 +57,10 @@ for (const seed of SEEDS) {
         await s.sleep(350);
       }
     };
+    const scrollTo = (index) => s.page.evaluate((i) => {
+      const player = [...fake.site.players][i];
+      if (player) player.root.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, index);
     const louder = (step) => {
       const from = want.sound ? want.level : 0;
       const to = Math.round(Math.min(1, Math.max(0, from + step)) * 100) / 100;
@@ -81,11 +98,19 @@ for (const seed of SEEDS) {
         await s.page.mouse.move(t.x + t.width * roll(), t.cy + roll() * 60, { steps: 5 });
         await s.page.mouse.up();
       },
-      "next reel": () => goTo(1, () => key("ArrowDown")),
-      "previous reel": () => goTo(-1, () => key("ArrowUp")),
+      "next reel": () => goTo(1, () => (place === "feed" ? scrollTo(1) : key("ArrowDown"))),
+      "previous reel": () => goTo(-1, () => (place === "feed" ? scrollTo(0) : key("ArrowUp"))),
       "wheel over the bar": async () => {
         if (roll() < 0.5) return goTo(1, async () => { await onVideo(); await s.sleep(200); const b = await s.box("next"); await s.page.mouse.move(b.cx, b.cy); await s.page.mouse.wheel(0, 120); });
         return goTo(-1, async () => { await onVideo(); await s.sleep(200); const b = await s.box("next"); await s.page.mouse.move(b.cx, b.cy); await s.page.mouse.wheel(0, -120); });
+      },
+      "wheel, then a click without moving the mouse": async () => {
+        await actions["wheel over the bar"]();
+        const onBar = (await s.bar()).mode === "bar"; // at the first or last reel nothing moved
+        await s.page.mouse.down();
+        await s.sleep(90);
+        await s.page.mouse.up();
+        if (!onBar) flip("paused");
       },
       "mouse beside": beside,
       "mouse on the video": onVideo,
@@ -143,7 +168,11 @@ for (const seed of SEEDS) {
       },
       "like": async () => { await s.page.evaluate((i) => document.querySelectorAll(".like")[i].click(), want.index); },
     };
-    const names = Object.keys(actions);
+    const wheels = ["wheel over the bar", "wheel, then a click without moving the mouse"];
+    const missing = { reels: [], post: [...wheels, "next reel", "previous reel", "like", "write a comment"], feed: [...wheels, "like", "write a comment", "resize"] };
+    const names = Object.keys(actions).filter((name) => !missing[place].includes(name));
+    // Posts stop at the end unless they are told to repeat.
+    await s.page.evaluate(() => { for (const p of fake.site.players) p.loop = true; });
 
     for (let i = 0; i < STEPS; i++) {
       // Sometimes several things at once, without waiting for each other.
@@ -161,6 +190,7 @@ for (const seed of SEEDS) {
         return (
           v.index === want.index && v.paused === want.paused && v.muted === !want.sound && v.rate === want.speed &&
           (!want.sound || Math.abs(v.volume - want.level) < 0.011) && (want.paused || v.site === (want.sound ? "on" : "off")) &&
+          (!want.sound || want.paused || Math.abs(v.siteVolume - want.level) < 0.1) && // it moves in steps of 10%
           b.count === 1 && (b.mode !== "bar" || (b.speed === `${want.speed}x` && b.sound.startsWith(want.sound ? "Mute" : "Turn")))
         );
       };

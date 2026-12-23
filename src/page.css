@@ -24,3 +24,8 @@ video[data-reel-controls-full] {
 video[data-reel-controls-full="idle"] {
   cursor: none !important;
 }
+
+/* Otherwise the scrollbar of the page behind it stays visible at the side. */
+html[data-reel-controls-full] {
+  scrollbar-width: none !important;
+}

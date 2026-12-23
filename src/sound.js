@@ -24,7 +24,9 @@
   let holding = false; // you are dragging Instagram's volume slider
   let sliderAt = -1e9; // your last use of that slider
   let speakerAt = -1e9; // your last click on Instagram's speaker
-  const startedAt = new WeakMap();
+  let movedFrom = 1; // your volume before you began to move it
+  let movedAt = -1e9;
+  const startedAt = new WeakMap(); // when a video last started, Infinity after a pause
 
   const now = () => performance.now();
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -42,20 +44,26 @@
 
   const levelOf = (video) => (level === null ? video.volume : level);
 
+  // Instagram's slider only has steps of 10% and nothing between 0 and 10%. This
+  // is where it belongs for a volume of yours.
+  const stepFor = (volume) => Math.min(1, Math.max(0.1, Math.round(volume * 10) / 10));
+
   // Instagram's slider listens to the arrow keys, 10% at a time. That moves its
   // icon, its slider, its saved volume and every following reel along with us.
   // Returns false when it was already in the right place.
   function moveInstagram(video, slider) {
     const press = (key) =>
       slider.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }));
-    const goal = Math.min(10, Math.max(1, Math.round(level * 10)));
+    const goal = Math.round(stepFor(level) * 10);
     let at = video.muted ? 0 : Math.round(Number(slider.getAttribute("aria-valuenow")) / 10);
     if (at === goal) return false;
     for (let i = 0; i < 12 && at !== goal; i++) {
       const before = `${video.muted} ${video.volume}`;
       press(at < goal ? "ArrowUp" : "ArrowDown");
       if (`${video.muted} ${video.volume}` === before && i > 0) break; // no answer
-      at = video.muted ? 0 : Math.round(video.volume * 10);
+      // Whether it is muted says nothing here: Instagram's player can be out of
+      // step with a paused video, and then only the volume moves along.
+      at = Math.round(video.volume * 10);
     }
     // The key presses made the slider unfold as if it had focus. Fold it again.
     slider.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
@@ -63,26 +71,35 @@
   }
 
   /**
-   * Turns the sound on or off for this video and all that follow.
-   * Resolves to false when the video has no sound at all.
+   * Turns the sound on or off for this video and all that follow. Resolves to
+   * "silent" when the video has no sound at all, and to "waiting" when Chrome
+   * doesn't allow any sound yet.
    */
   async function set(video, on) {
     const { state, slider, button } = RC.ig.soundControls(video);
     RC.log(`sound ${on ? "on" : "off"} for ${RC.nameOf(video)}, Instagram says ${state}${slider ? "" : ", no slider"}${button ? "" : ", no speaker"}`);
-    if (state === "none") return false;
+    if (state === "none") return "silent";
+
+    if (on && !mayMakeSound()) {
+      // Chrome wants a click or a key press first, and the mouse wheel is
+      // neither. Trying anyway would stop the video.
+      wish = restoring = true;
+      RC.remember({ soundOn: true });
+      return "waiting";
+    }
 
     clearTimeout(syncTimer);
     sliderAt = speakerAt = -1e9; // from now on it's our own change
     wish = on;
     restoring = false;
-    if (on) level = Math.max(0.05, level === null ? video.volume || 1 : level);
+    if (on && level === null) level = video.volume || 1;
     RC.remember({ soundOn: on });
 
     // Instagram's speaker is a switch: pressing it again before Instagram has
     // finished would undo the first press. So there is one change at a time,
     // and if you were faster than that, your newest wish follows right after.
     next = video;
-    if (busy) return true;
+    if (busy) return "done";
     busy = true;
     try {
       while (next) {
@@ -93,7 +110,7 @@
     } finally {
       busy = false;
     }
-    return true;
+    return "done";
   }
 
   async function carryOut(video, on) {
@@ -130,16 +147,32 @@
 
   const toggle = (video) => set(video, !isOn(video));
 
-  /** Moves the volume, from 0 to 1. Zero mutes and keeps the old level. */
-  function setLevel(video, value) {
+  /**
+   * Your volume is moving. All the way down means muted, and then the volume
+   * from before you began counts, so turning the sound on again brings it back.
+   * A drag has a clear beginning. Key presses and the wheel belong together as
+   * long as they follow each other.
+   */
+  function choose(to, drag) {
+    const t = now();
+    if (drag === "begins" || (!drag && t - movedAt > 1500)) movedFrom = level || 1;
+    movedAt = t;
+    level = to < 0.01 ? movedFrom : to;
+    RC.remember({ volume: level });
+  }
+
+  /**
+   * Moves the volume, from 0 to 1. Zero mutes. While the slider is dragged,
+   * drag is "begins" for the first step and "goes on" for all others.
+   */
+  function setLevel(video, value, drag) {
     const to = Math.round(Math.min(1, Math.max(0, value)) * 100) / 100;
+    choose(to, drag);
     if (to < 0.01) {
       if (isOn(video)) set(video, false);
       return;
     }
-    level = to;
     sliderAt = -1e9;
-    RC.remember({ volume: level });
     video.volume = level;
     if (!isOn(video)) {
       set(video, true);
@@ -159,6 +192,7 @@
     if (!slider || video.muted || !video.isConnected) return;
     moveInstagram(video, slider);
     video.volume = level;
+    RC.remember({ volume: level }); // together with what Instagram saved now
   }
 
   // ---------------------------------------------------------------------------
@@ -173,12 +207,15 @@
     if (on !== wish) RC.log(`you turned the sound ${on ? "on" : "off"} with Instagram's own button`);
     wish = on;
     restoring = false;
-    if (on && video.volume > 0 && (volumeToo || level === null)) level = video.volume;
-    RC.remember(level === null ? { soundOn: on } : { soundOn: on, volume: level });
+    RC.remember({ soundOn: on });
+    const drag = holding ? "goes on" : null;
+    if (on && (volumeToo || level === null)) choose(video.volume, drag);
+    if (!on && volumeToo && level !== null) choose(0, drag);
   }
 
   function onVolumeChange(video) {
     const t = now();
+    RC.whenCalm(video, "compare volumes", 350, () => compare(video));
     if (!busy) {
       if (holding || t - sliderAt < 700) {
         learn(video, true);
@@ -196,30 +233,42 @@
   // Instagram's volume moves in steps of 10%, yours can be anywhere in between.
   // A big difference is corrected at once, before you hear it. A rounded volume
   // can wait until Instagram has finished, because it often sets it repeatedly.
-  const timers = new WeakMap();
   function keepLevel(video, waited) {
     const off = level === null || video.muted ? 0 : Math.abs(video.volume - level);
     if (off < 0.004) return;
-    if (waited || off > 0.06) {
-      if (RC.budget(video, "volume", 12, 2000)) video.volume = level;
-      return;
-    }
-    clearTimeout(timers.get(video));
-    timers.set(video, setTimeout(keepLevel, 60, video, true));
+    if (!waited && off < 0.06) RC.whenCalm(video, "rounded volume", 60, () => keepLevel(video, true));
+    else if (RC.budget(video, "volume", 40, 2000)) video.volume = level;
+    else RC.whenCalm(video, "volume", 1000, () => keepLevel(video));
+  }
+
+  // From a pause until just after the next start, a video doesn't show your
+  // newest choice yet.
+  const onPause = (video) => startedAt.set(video, Infinity);
+  const onPlay = (video) => startedAt.set(video, now());
+
+  // The next reel starts at Instagram's volume, so that one must be yours too,
+  // whatever happened in which order. This compares them once things are quiet.
+  function compare(video) {
+    if (busy || holding || video.paused || video.muted || wish !== true || level === null) return;
+    const { slider } = RC.ig.soundControls(video);
+    if (!slider) return;
+    const theirs = Number(slider.getAttribute("aria-valuenow")) / 100;
+    if (Math.abs(theirs - stepFor(level)) > 0.06 && RC.budget(video, "comparing volumes", 3, 5000)) tellInstagram(video);
   }
 
   // Normally Instagram gives a new reel the right sound by itself. This only
   // steps in when it didn't.
-  const onPlay = (video) => startedAt.set(video, now());
   function onPlaying(video) {
     startedAt.set(video, now());
     keepLevel(video);
+    RC.whenCalm(video, "compare volumes", 350, () => compare(video));
     setTimeout(RC.guard("sound check", () => check(video)), 450);
   }
 
   function check(video) {
-    if (video.paused || !video.isConnected || wish === null || holding || busy) return;
-    if (now() - Math.max(sliderAt, speakerAt) < 900 || video.muted === !wish) return;
+    if (video.paused || !RC.ig.isPlayer(video) || wish === null || holding || busy) return;
+    if (now() - Math.max(sliderAt, speakerAt) < 900) return;
+    if (video.muted === !wish) return;
     if (wish && !mayMakeSound()) return;
     // On a new visit the feed stays quiet until you touch a video. Reels
     // pages get their sound with your first click anywhere.
@@ -230,8 +279,11 @@
   /** Every real click and key press on the page ends up here. */
   function onInput(event, video) {
     const slider = event.target.closest && event.target.closest('[role=slider][aria-orientation="vertical"]');
-    if (event.type === "pointerdown") holding = !!slider;
-    if (event.type === "pointerup" && holding) {
+    if (event.type === "pointerdown") {
+      holding = !!slider;
+      if (holding) movedFrom = level || 1;
+    }
+    if (holding && (event.type === "pointerup" || event.type === "pointercancel")) {
       holding = false;
       sliderAt = now();
     }
@@ -273,9 +325,28 @@
     toggle,
     setLevel,
     onVolumeChange,
+    onPause,
     onPlay,
     onPlaying,
     onInput,
+
+    /** The sound comes on with your next click. */
+    get waiting() {
+      return restoring && !mayMakeSound();
+    },
+
+    stop() {
+      clearTimeout(syncTimer);
+      clicks += 1; // ends a change that is still being carried out
+      wish = next = null;
+      restoring = holding = false;
+    },
+
+    /** Switched on again. Meanwhile you may have used Instagram's own buttons. */
+    startAgain() {
+      const main = RC.ig.mainVideo();
+      if (main) learn(main, true);
+    },
 
     /** Starting point for this visit. */
     start(settings, memory) {
@@ -284,9 +355,10 @@
         level = saved;
         return;
       }
-      // Instagram's slider moves in steps of 10%, ours is finer. If the two
-      // differ by more than that, you changed it on Instagram's side.
-      const same = saved === null || (memory.volume !== null && Math.abs(saved - memory.volume) < 0.06);
+      // If Instagram's volume isn't where we left it, you changed it on their side.
+      const same =
+        saved === null ||
+        (memory.volume !== null && (saved === memory.theirVolume || Math.abs(saved - stepFor(memory.volume)) < 0.06));
       level = same ? memory.volume : saved;
       if (level !== null) RC.ig.suggestVolume(level);
       if (memory.soundOn) {

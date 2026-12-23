@@ -10,7 +10,7 @@ async function clickIgSpeaker(s) {
   const layer = (value) =>
     s.page.evaluate((v) => {
       const el = document.querySelector("[data-reel-controls]") || document.querySelector("#rc-root");
-      el.style.setProperty("display", v, "important");
+      if (el) el.style.setProperty("display", v, "important");
     }, value);
   await layer("none");
   const { index } = await s.video();
@@ -73,6 +73,46 @@ test("mute with M stays muted on the next reels", {}, async (s, check) => {
   await s.page.keyboard.press("m");
   await s.sleep(250);
   check("and on again", loud(await s.video(), 1), await s.video());
+});
+
+test("sound while paused, with everything at almost the same moment", {}, async (s, check) => {
+  await s.page.keyboard.press("m");
+  await s.sleep(400);
+  for (let i = 0; i < 17; i++) await s.page.keyboard.press("Shift+ArrowDown");
+  await s.sleep(500);
+  check("15%", loud(await s.video(), 0.15), await s.video());
+  // Muted and paused at once: Instagram's player misses that it was muted.
+  await s.pressTogether("m", "k");
+  await s.sleep(500);
+  const player = await s.page.evaluate(() => { const p = [...fake.site.players][0]; return [p.muted, p.video.muted, p.video.paused, fake.site.audio]; });
+  check("muted and paused", player[1] && player[2] && player[3] === "off", player);
+  await clickIgSpeaker(s); // on again
+  await s.pressTogether("k", "Shift+ArrowUp");
+  await s.sleep(900);
+  const v = await s.video();
+  check("20% now", loud(v, 0.2), v);
+  check("Instagram's own volume is the same", v.siteVolume === 0.2, v.siteVolume);
+});
+
+// Instagram's slider can't go below 10%, ours can.
+const before = () => localStorage.setItem("ig_volume_settings", '{"volume":0.1}');
+test("a very low volume stays that low on the next visit", { memory: { volume: 0.03, soundOn: true }, before }, async (s, check) => {
+  await s.page.mouse.click(20, 400);
+  check("3% again", await s.until(async () => loud(await s.video(), 0.03), 2000), await s.video());
+  await s.nextReel();
+  check("next reel too", await s.until(async () => loud(await s.video(), 0.03), 2000), await s.video());
+});
+
+test("Instagram's own volume always ends up at yours", {}, async (s, check) => {
+  await s.page.keyboard.press("m");
+  await s.sleep(400);
+  // Quieter and then muted, before Instagram's slider was moved along.
+  for (let i = 0; i < 12; i++) await s.page.keyboard.press("Shift+ArrowDown");
+  await s.page.keyboard.press("m");
+  await s.sleep(500);
+  await clickIgSpeaker(s);
+  const v = await s.until(async () => { const x = await s.video(); return loud(x, 0.4) && x.siteVolume === 0.4 && x; }, 1500);
+  check("after turning it on with their button", !!v, await s.video());
 });
 
 test("a low volume: every reel starts at it, without a loud moment", {}, async (s, check) => {
@@ -226,3 +266,108 @@ for (const [what, path] of [["French", "/reels/?lang=fr"], ["new icons", "/reels
     check("next reel off", muted(await s.video()));
   });
 }
+
+test("Instagram's own slider pulled all the way down doesn't lose your volume", {}, async (s, check) => {
+  await clickIgSpeaker(s);
+  await s.page.evaluate(() => document.querySelector("[data-reel-controls]").style.setProperty("display", "none", "important"));
+  const at = await s.page.evaluate(() => { const r = [...fake.site.players][0].speaker.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+  await s.page.mouse.move(at[0], at[1], { steps: 3 });
+  await s.sleep(350);
+  const rail = await s.page.evaluate(() => { const r = [...fake.site.players][0].rail.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y, bottom: r.bottom }; });
+  await s.page.mouse.move(rail.x, rail.y + 16, { steps: 3 });
+  await s.page.mouse.down();
+  await s.page.mouse.up();
+  await s.sleep(1800);
+  const chosen = (await s.video()).volume;
+  check("about 80%", Math.abs(chosen - 0.8) < 0.04, chosen);
+  await s.page.mouse.down();
+  await s.page.mouse.move(rail.x, rail.bottom + 10, { steps: 12 });
+  await s.page.mouse.up();
+  await s.sleep(300);
+  check("muted", (await s.video()).muted);
+  await s.page.evaluate(() => document.querySelector("[data-reel-controls]").style.setProperty("display", "block", "important"));
+  await s.page.mouse.move(20, 400);
+  await s.sleep(800);
+  await s.page.keyboard.press("m");
+  await s.sleep(500);
+  check("sound on again at the same volume", loud(await s.video(), chosen), [await s.video(), chosen]);
+  await s.nextReel();
+  check("next reel too", loud(await s.video(), chosen), [await s.video(), chosen]);
+});
+
+test("small previews in a grid stay quiet when your sound is on", {}, async (s, check) => {
+  await s.click("sound");
+  await s.page.evaluate(() => fake.goTo("/someone/reels/"));
+  await s.sleep(1500);
+  const seen = await s.page.evaluate(() => { const all = [...document.querySelectorAll("video")]; return { playing: all.filter((v) => !v.paused).length, loud: all.filter((v) => !v.muted).length }; });
+  check("all of them play without sound", seen.playing === 5 && seen.loud === 0, seen);
+  await s.page.evaluate(() => fake.goTo("/reels/"));
+  check("a reel after that has sound", await s.until(async () => loud(await s.video(), 1)), await s.video());
+});
+
+// Stories have no volume slider, so Instagram's saved volume stays behind.
+for (const [what, theirs, expected] of [["wins when Instagram's own hasn't changed since", 0.9, 0.2], ["gives way when you changed Instagram's own", 0.5, 0.5]]) {
+  test(`next visit: your volume ${what}`, { memory: { volume: 0.2, theirVolume: 0.9, soundOn: true }, before: `localStorage.setItem("ig_volume_settings", '{"volume":${theirs}}')` }, async (s, check) => {
+    await s.page.mouse.click(20, 400);
+    check(`${expected}`, await s.until(async () => loud(await s.video(), expected), 2000), await s.video());
+    await s.nextReel();
+    check("next reel too", await s.until(async () => loud(await s.video(), expected), 2000), await s.video());
+  });
+}
+
+test("a volume chosen in a story is saved together with Instagram's own", { path: "/stories/someone/123/", before: `localStorage.setItem("ig_volume_settings", '{"volume":0.9}')` }, async (s, check) => {
+  await s.hover();
+  await s.page.keyboard.press("m");
+  await s.sleep(200);
+  for (let i = 0; i < 14; i++) await s.page.keyboard.press("Shift+ArrowDown");
+  await s.sleep(800);
+  const saved = await s.sw.evaluate(() => chrome.storage.local.get(null));
+  check("saved", Math.abs(saved.volume - 0.2) < 0.011 && saved.theirVolume === 0.9 && saved.soundOn, saved);
+});
+
+test("switched off and on again: what you did with Instagram's buttons counts", {}, async (s, check) => {
+  const power = async (enabled) => {
+    await s.sw.evaluate((x) => chrome.storage.sync.set({ enabled: x }), enabled);
+    await s.sleep(300);
+  };
+  await s.click("sound");
+  await power(false);
+  await clickIgSpeaker(s);
+  check("muted while it was off", muted(await s.video()), await s.video());
+  await power(true);
+  await s.nextReel();
+  await s.sleep(500);
+  check("still muted on the next reel", muted(await s.video()), await s.video());
+  await power(false);
+  await clickIgSpeaker(s);
+  await power(true);
+  await s.nextReel();
+  await s.sleep(500);
+  check("the other way around too", loud(await s.video(), 1), await s.video());
+});
+
+test("volume before the first click on a page", { untouched: true }, async (s, check) => {
+  const v = await s.video();
+  await s.page.mouse.move(v.x + v.w / 2, v.y + v.h * 0.4 - 9);
+  await s.page.mouse.move(v.x + v.w / 2, v.y + v.h * 0.4);
+  await s.until(async () => (await s.bar()).mode === "bar");
+  await s.sleep(200);
+  const speaker = await s.box("sound");
+  await s.page.mouse.move(speaker.cx, speaker.cy, { steps: 3 });
+  await s.sleep(200);
+  const r = await s.box("volume");
+  await s.page.mouse.move(r.cx, r.cy, { steps: 3 });
+  for (let i = 0; i < 4; i++) {
+    await s.page.mouse.wheel(0, -120);
+    await s.sleep(60);
+  }
+  await s.sleep(100);
+  const { toast } = await s.bar();
+  await s.sleep(700);
+  const w = await s.video();
+  check("Chrome doesn't allow sound yet", !(await s.page.evaluate(() => navigator.userActivation.hasBeenActive)));
+  check("the video keeps playing", !w.paused && w.time > v.time + 0.5, [w.paused, v.time, w.time]);
+  check("and the bar says what to do", /^Click the page/.test(toast), toast);
+  await s.page.mouse.click(20, 400);
+  check("one click later the sound is on, at that volume", await s.until(async () => loud(await s.video(), 0.2), 2000), await s.video());
+});

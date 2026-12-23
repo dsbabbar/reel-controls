@@ -86,6 +86,7 @@
 
     .pop { position: absolute; bottom: calc(100% + 6px); border-radius: 12px; background: rgba(18,18,20,.93);
       box-shadow: 0 2px 14px rgba(0,0,0,.35); }
+    .pop.below { bottom: auto; top: calc(100% + 6px); }
     .volume { width: 40px; height: 122px; cursor: pointer; touch-action: none; }
     .volume .vrail { position: absolute; left: 18px; top: 14px; bottom: 14px; width: 4px; border-radius: 2px; background: rgba(255,255,255,.28); }
     .volume .vfill { position: absolute; left: 0; right: 0; bottom: 0; height: 100%; border-radius: 2px; background: #fff;
@@ -162,6 +163,7 @@
   let act = null; // what clicks do, given by main.js
   let video = null;
   let dragging = null; // "seek" or "volume"
+  let pressedHere = false; // the mouse button went down on the bar
   let volumeTimer = 0;
   let toastTimer = 0;
   let hideTimer = 0;
@@ -226,7 +228,8 @@
     host.setAttribute("data-reel-controls", "");
     host.popover = "manual";
     host.style.cssText =
-      "all:initial!important;position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;" +
+      "all:initial!important;direction:ltr!important;position:fixed!important;inset:0 auto auto 0!important;" +
+      "width:100vw!important;height:100vh!important;" +
       "max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;" +
       "background:transparent!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;";
     const root = host.attachShadow({ mode: "open" });
@@ -256,9 +259,13 @@
 
     // Keep the keyboard focus where it is, for example in a comment box.
     on(ui.stage, "mousedown", (e) => e.preventDefault());
-    // Nothing that happens on the bar is Instagram's business.
-    for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "touchstart", "touchend"]) {
+    // Nothing that happens on the bar is Instagram's business, except letting go
+    // of something that began on their side: they are waiting for that.
+    for (const type of ["pointerdown", "mousedown", "touchstart", "click", "dblclick"]) {
       on(host, type, (e) => e.stopPropagation(), { passive: true });
+    }
+    for (const type of ["pointerup", "mouseup", "touchend"]) {
+      on(host, type, (e) => pressedHere && e.stopPropagation(), { passive: true });
     }
 
     // Seek bar
@@ -309,9 +316,11 @@
       clearTimeout(volumeTimer);
       if (ui.menu.hidden) openVolume(true);
     };
-    const letGo = () => {
+    const letGo = (e) => {
       clearTimeout(volumeTimer);
-      volumeTimer = setTimeout(() => dragging !== "volume" && openVolume(false), 350);
+      // A finger has to be lifted to get from the speaker to the slider.
+      const ms = e.pointerType === "touch" ? 2500 : 350;
+      volumeTimer = setTimeout(() => dragging !== "volume" && openVolume(false), ms);
     };
     for (const el of [ui.sound, ui.volume]) {
       on(el, "pointerenter", keepOpen);
@@ -322,16 +331,28 @@
       if (e.button !== 0 || !video) return;
       ui.volume.setPointerCapture(e.pointerId);
       dragging = "volume";
-      act.setVolume(video, upward(rail, e));
+      act.setVolume(video, upward(rail, e), "begins");
     });
-    on(ui.volume, "pointermove", (e) => dragging === "volume" && act.setVolume(video, upward(rail, e)));
-    on(ui.volume, "lostpointercapture", () => {
+    on(ui.volume, "pointermove", (e) => dragging === "volume" && act.setVolume(video, upward(rail, e), "goes on"));
+    on(ui.volume, "lostpointercapture", (e) => {
       stopDragging();
-      letGo();
+      const r = ui.volume.getBoundingClientRect();
+      const left = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      if (left) letGo(e);
     });
 
     // Mouse wheel: over the open volume slider it changes the volume, anywhere
-    // else on the bar it scrolls Instagram as if the bar wasn't there.
+    // else on the bar it scrolls Instagram as if the bar wasn't there. One notch
+    // of a wheel is 5%. A touchpad sends many small movements, so those add up.
+    let rolled = 0;
+    const rollVolume = (e) => {
+      const pixels = e.deltaY * [1, 33, 100][e.deltaMode];
+      if (pixels * rolled < 0) rolled = 0;
+      rolled += pixels;
+      const steps = Math.min(5, Math.max(-5, Math.trunc(rolled / 20)));
+      rolled %= 20;
+      if (steps) act.nudgeVolume(video, -steps / 100);
+    };
     on(
       ui.bar,
       "wheel",
@@ -341,7 +362,7 @@
         e.stopPropagation();
         if (!video) return;
         const path = e.composedPath();
-        if (path.includes(ui.volume)) act.nudgeVolume(video, e.deltaY < 0 ? 0.05 : -0.05);
+        if (path.includes(ui.volume)) rollVolume(e);
         else if (!path.includes(ui.menu)) act.scroll(video, e);
       },
       { passive: false }
@@ -358,23 +379,26 @@
   }
 
   /** Puts a pop-up above its button, but never past the edges of the bar. */
-  function placeAbove(pop, anchor) {
+  function placePop(pop, anchor) {
     const max = ui.bar.offsetWidth - pop.offsetWidth;
     const centre = ui.row.offsetLeft + anchor.offsetLeft + anchor.offsetWidth / 2;
     pop.style.left = `${Math.round(Math.min(max, Math.max(0, centre - pop.offsetWidth / 2)))}px`;
+    // Close to the top of the window there is no room above the bar.
+    const { top, bottom } = ui.bar.getBoundingClientRect();
+    has(pop, "below", top < pop.offsetHeight + 8 && innerHeight - bottom > top);
   }
 
   function openMenu(open) {
     if (ui.menu.hidden === !open) return;
     ui.menu.hidden = !open;
     has(ui.speed, "on", open);
-    if (open) placeAbove(ui.menu, ui.speed);
+    if (open) placePop(ui.menu, ui.speed);
   }
 
   function openVolume(open) {
     if (ui.volume.hidden === !open) return;
     ui.volume.hidden = !open;
-    if (open) placeAbove(ui.volume, ui.sound);
+    if (open) placePop(ui.volume, ui.sound);
   }
 
   // ---------------------------------------------------------------------------
@@ -519,6 +543,9 @@
     show,
     toast,
     openMenu,
+    pressStarts: (here) => {
+      pressedHere = here;
+    },
     attach: (next) => {
       if (video === next) return;
       if (dragging) stopDragging();

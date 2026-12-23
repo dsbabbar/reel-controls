@@ -255,6 +255,8 @@ const main = el("main", { role: "main" });
 document.body.append(main);
 const MEDIA = (query.get("media") || "a.mp4,b.mp4,c.mp4,d.mp4,e.mp4").split(",");
 const typing = (e) => /^(input|textarea)$/i.test(e.target.tagName);
+let leaving = new AbortController(); // fires when Instagram goes to another page
+const onKey = (fn) => document.addEventListener("keydown", fn, { signal: leaving.signal });
 
 function reelsPage() {
   const list = el("div", { class: "reels", tabindex: -1, "aria-busy": "false" });
@@ -285,7 +287,7 @@ function reelsPage() {
   list.addEventListener("scroll", pick);
   pick();
   site.go = (step) => list.scrollBy({ top: step * list.clientHeight * 0.9, behavior: "smooth" });
-  document.addEventListener("keydown", (e) => {
+  onKey((e) => {
     if (typing(e) || document.querySelector(".shade")) return;
     counts.keys.push(e.key);
     if (e.key === "ArrowDown" || e.key === " ") { e.preventDefault(); counts.next++; site.go(1); }
@@ -319,7 +321,7 @@ function feedPage() {
   const next = el("button", { class: "arrow next", style: "right:8px", "aria-label": "Next" }, "›");
   next.addEventListener("click", () => { counts.next++; show(at + 1); });
   post(el("div", { class: "carousel", tabindex: -1 }, strip, next));
-  document.addEventListener("keydown", (e) => { if (!typing(e)) { counts.keys.push(e.key); if (e.key === "ArrowRight") show(at + 1); if (e.key === "ArrowLeft") show(at - 1); } });
+  onKey((e) => { if (!typing(e)) { counts.keys.push(e.key); if (e.key === "ArrowRight") show(at + 1); if (e.key === "ArrowLeft") show(at - 1); } });
   main.append(feed);
   autoplay(players);
 }
@@ -329,10 +331,14 @@ function postPage(parent = main) {
   parent.append(el("div", { class: "post" }, player.root,
     el("div", { class: "comments" }, el("a", { href: "/someone/" }, "someone"), " Nice", press("Like", () => counts.like++, "♡"), el("textarea", { placeholder: "Add a comment" }))));
   player.play();
-  document.addEventListener("keydown", (e) => { if (!typing(e)) counts.keys.push(e.key); });
+  onKey((e) => { if (!typing(e)) counts.keys.push(e.key); });
 }
 
 function storyPage() {
+  if (location.pathname.includes("photo")) {
+    main.append(el("section", { class: "story" }, el("div", { class: "card" }, "A photo")));
+    return;
+  }
   const player = new Player({ media: MEDIA[0], loop: false, controls: "none" });
   const sound = el("button", { "aria-label": "Toggle audio" });
   const paint = () => sound.replaceChildren(drawing(site.audio === "on"));
@@ -342,7 +348,7 @@ function storyPage() {
   main.append(el("section", { class: "story" }, el("div", { class: "card" }, player.root,
     el("div", { class: "head" }, el("button", { "aria-label": "Pause" }, "II"), sound, el("button", { "aria-label": "Menu" }, "…")),
     el("textarea", { class: "reply", placeholder: "Reply to someone..." }))));
-  document.addEventListener("keydown", (e) => {
+  onKey((e) => {
     if (typing(e)) return;
     counts.keys.push(e.key);
     if (e.key === " ") { e.preventDefault(); toggle(); }
@@ -374,14 +380,27 @@ function openPostDialog() {
   postPage(dialog);
 }
 
-const path = location.pathname;
-if (path.startsWith("/stories/")) storyPage();
-else if (/^\/reels?\//.test(path)) reelsPage();
-else if (path.startsWith("/p/")) postPage();
-else if (/^\/[^/]+\/reels\//.test(path)) gridPage();
-else feedPage();
+function showPage() {
+  const path = location.pathname;
+  if (path.startsWith("/stories/")) storyPage();
+  else if (/^\/reels?\//.test(path)) reelsPage();
+  else if (path.startsWith("/p/")) postPage();
+  else if (/^\/[^/]+\/reels\//.test(path)) gridPage();
+  else feedPage();
+}
+showPage();
 
-window.fake = { site, counts, openDialog, openPostDialog };
+// Instagram goes from page to page without loading them again.
+function goTo(path) {
+  leaving.abort();
+  leaving = new AbortController();
+  site.players.clear();
+  main.replaceChildren();
+  history.pushState(null, "", path);
+  showPage();
+}
+
+window.fake = { site, counts, openDialog, openPostDialog, goTo };
 </script>
 </body>
 </html>

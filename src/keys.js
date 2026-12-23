@@ -99,7 +99,8 @@
     down(event, find, run) {
       if (!event.isTrusted || event.isComposing) return;
       if (event.key === "Tab") tabbing = true;
-      if (event.ctrlKey || event.metaKey || event.altKey || RC.ig.isTyping(event)) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (RC.ig.isTyping(event) && !RC.player.full) return; // full screen hides every text box
 
       if (event.key === "Escape" && RC.bar.menuOpen) {
         RC.bar.openMenu(false);

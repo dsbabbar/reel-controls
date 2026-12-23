@@ -23,6 +23,7 @@
   RC.MEMORY = {
     speed: 1,
     volume: null, // null: never chosen, so Instagram's own volume is used
+    theirVolume: null, // what Instagram itself had saved at that moment
     soundOn: false,
   };
 
@@ -37,6 +38,7 @@
     shortcuts: yesNo,
     speed: (x) => RC.SPEEDS.includes(x),
     volume: (x) => x === null || (typeof x === "number" && x > 0 && x <= 1),
+    theirVolume: (x) => x === null || (typeof x === "number" && x > 0 && x <= 1),
     soundOn: yesNo,
   };
 
@@ -83,6 +85,7 @@
     clearTimeout(timer);
     const patch = waiting;
     waiting = {};
+    if ("volume" in patch) patch.theirVolume = RC.ig.savedVolume();
     if (Object.keys(patch).length && RC.alive()) chrome.storage.local.set(patch).catch(() => {});
   };
   RC.remember = (patch) => {

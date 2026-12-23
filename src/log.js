@@ -66,6 +66,16 @@
     return ok;
   };
 
+  // Runs fn once this has been quiet for `ms`: every new call starts the wait
+  // again. This is how we try once more after the budget was used up.
+  const timers = new WeakMap();
+  RC.whenCalm = (thing, key, ms, fn) => {
+    if (!timers.has(thing)) timers.set(thing, {});
+    const all = timers.get(thing);
+    clearTimeout(all[key]);
+    all[key] = setTimeout(() => RC.on && RC.guard(key, fn)(), ms);
+  };
+
   RC.diary = () =>
     lines
       .map((l) => `${(l.at / 1000).toFixed(2).padStart(8)}  ${l.text}${l.times > 1 ? ` (x${l.times})` : ""}`)

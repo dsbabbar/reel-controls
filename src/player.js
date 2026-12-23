@@ -20,7 +20,7 @@
         rate: 1, // the last speed we gave this video
         own: 1, // its own speed, when speeds aren't remembered
         frozen: false, // we stopped its clock while you drag the seek bar
-        frame: 1 / 30, // how long one picture lasts
+        frame: null, // how long one picture lasts, once we have seen a few
         shown: null, // the exact time of the picture on screen
         watched: false,
       };
@@ -85,10 +85,11 @@
     else note.target = note.sent = null;
   }
 
-  /** The element got a new video, or lost the one it had. */
+  /** The element got a different video, or lost the one it had. */
   function onEmptied(video) {
     const note = noteOf(video);
-    note.target = note.sent = note.shown = null;
+    note.target = note.sent = note.shown = note.frame = null;
+    note.own = 1;
   }
 
   const seekBy = (video, seconds) => seek(video, time(video) + seconds);
@@ -109,6 +110,7 @@
     if (!note.frozen) return;
     note.frozen = false;
     if (video.playbackRate === 0) giveSpeed(video, speedOf(video));
+    else keepSpeed(video);
   }
 
   function startDrag(video) {
@@ -127,8 +129,8 @@
   // Speed
   // ---------------------------------------------------------------------------
 
-  let speed = 1; // for every video, unless "remember speed" is off
-  let shared = true;
+  let speed = 1; // the newest speed you chose, for every video
+  let shared = true; // false: each video has its own speed
 
   const speedOf = (video) => (shared ? speed : noteOf(video).own);
 
@@ -138,7 +140,7 @@
   }
 
   function setSpeed(video, value) {
-    if (shared) speed = value;
+    speed = value;
     noteOf(video).own = value;
     // 0 means Instagram is waiting for data. It gets the new speed right after.
     if (video.playbackRate !== 0) giveSpeed(video, value);
@@ -166,7 +168,8 @@
     const want = speedOf(video);
     if (rate === want) return;
     if (rate !== 1 && rate !== noteOf(video).rate) return;
-    if (RC.budget(video, "speed", 10, 2000)) giveSpeed(video, want);
+    if (RC.budget(video, "speed", 40, 2000)) giveSpeed(video, want);
+    else RC.whenCalm(video, "speed", 1000, () => keepSpeed(video));
   }
 
   // ---------------------------------------------------------------------------
@@ -179,15 +182,9 @@
     const note = noteOf(video);
     if (note.watched || !video.requestVideoFrameCallback) return;
     note.watched = true;
-    let previous = null;
-    let shortest = 1;
     const onPicture = (now, info) => {
-      const step = previous === null ? 0 : info.mediaTime - previous;
-      if (step > 0.008 && step < 0.12) {
-        shortest = Math.min(shortest, step);
-        note.frame = shortest;
-      }
-      previous = info.mediaTime;
+      const step = note.shown === null ? 0 : info.mediaTime - note.shown;
+      if (step > 0.008 && step < 0.12) note.frame = Math.min(note.frame || 1, step);
       note.shown = info.mediaTime;
       if (RC.running && video.isConnected) video.requestVideoFrameCallback(onPicture);
       else note.watched = false;
@@ -198,11 +195,16 @@
   function stepFrame(video, direction) {
     if (!video.paused) video.pause();
     if (video.seeking) return; // one at a time, so holding the key stays smooth
-    const { frame, shown } = noteOf(video);
-    const near = shown !== null && Math.abs(shown - video.currentTime) < frame * 2;
-    const from = near ? shown : video.currentTime;
-    // Aim at the middle of the next or previous picture, never at its edge.
-    seek(video, direction > 0 ? from + frame * 1.5 : from - frame * 0.5);
+    const { shown } = noteOf(video);
+    const frame = noteOf(video).frame || 1 / 30;
+    const at = video.currentTime;
+    const near = shown !== null && Math.abs(shown - at) < frame * 2;
+    const from = near ? shown : at;
+    // Aim at the middle of the next or previous picture, never at its edge. Some
+    // pictures last longer than others: then the last step didn't reach the next
+    // one, and this step goes on from there.
+    if (direction < 0) seek(video, from - frame * 0.5);
+    else seek(video, Math.max(from + frame * 1.5, near && at > from + frame ? at + frame : 0));
   }
 
   // ---------------------------------------------------------------------------
@@ -231,7 +233,7 @@
 
   // Chrome doesn't let anyone read a video that came straight from another
   // server. In that case the same moment is taken from a readable copy.
-  async function drawCopy(video) {
+  async function drawCopy(video, time) {
     const copy = document.createElement("video");
     copy.crossOrigin = "anonymous";
     copy.muted = true;
@@ -240,7 +242,7 @@
     try {
       await happens(copy, "loadeddata", 10000);
       const arrived = happens(copy, "seeked", 10000);
-      copy.currentTime = video.currentTime;
+      copy.currentTime = time;
       await arrived;
       return await draw(copy);
     } finally {
@@ -251,13 +253,14 @@
 
   async function savePicture(video) {
     if (!video.videoWidth) throw new Error("The video is still loading");
-    const at = Math.floor(video.currentTime);
+    const time = video.currentTime;
+    const at = Math.floor(time);
     let blob;
     try {
       blob = await draw(video);
     } catch (error) {
       if (error.name !== "SecurityError") throw error;
-      blob = await drawCopy(video);
+      blob = await drawCopy(video, time);
     }
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
@@ -279,7 +282,9 @@
   // video can't contain our bar. So the page itself goes full screen, the video
   // is lifted above everything (as a "popover"), and the bar goes above that.
   const MARK = "data-reel-controls-full";
+  const page = document.documentElement;
   let full = null;
+  let fullAt = 0;
   let pageWas = null;
 
   // The page behind a full screen video must stay where it is.
@@ -296,17 +301,24 @@
     }
     pageWas = { x: scrollX, y: scrollY };
     full = video;
+    fullAt = performance.now();
+    // Otherwise the shortcuts would be typed into a comment box you can't see.
+    if (document.activeElement) document.activeElement.blur();
+    if (document.pictureInPictureElement === video) document.exitPictureInPicture().catch(() => {});
     try {
+      page.setAttribute(MARK, "");
       video.setAttribute(MARK, "");
       video.popover = "manual";
       video.showPopover();
       video.addEventListener("wheel", holdStill, { passive: false });
       RC.bar.raise();
-      await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+      await page.requestFullscreen({ navigationUI: "hide" });
     } catch (error) {
       leaveFull();
       throw error;
     }
+    // You pressed the button again before Chrome was ready.
+    if (!full && document.fullscreenElement) await document.exitFullscreen();
   }
 
   function leaveFull() {
@@ -320,6 +332,7 @@
     }
     video.removeAttribute("popover");
     video.removeAttribute(MARK);
+    page.removeAttribute(MARK);
     video.removeEventListener("wheel", holdStill);
     if (scrollX !== pageWas.x || scrollY !== pageWas.y) scrollTo(pageWas.x, pageWas.y);
     if (video.isConnected && RC.ig.visibleBox(video).share < 0.5) video.scrollIntoView({ block: "center" });
@@ -362,15 +375,24 @@
     get full() {
       return full;
     },
-
-    configure(settings, memory) {
-      shared = settings.rememberSpeed;
-      if (memory) speed = settings.rememberSpeed ? memory.speed : 1;
+    /** Did full screen begin only just now? */
+    get fullIsNew() {
+      return performance.now() - fullAt < 500;
     },
 
-    // Safety net: a video must never stay frozen after a drag.
+    configure(settings, memory) {
+      if (memory && settings.rememberSpeed) speed = memory.speed;
+      if (shared && !settings.rememberSpeed && !memory) {
+        // What you are watching keeps its speed, only the next videos are normal.
+        for (const video of RC.ig.allVideos()) if (video.currentTime > 0) noteOf(video).own = speed;
+      }
+      shared = settings.rememberSpeed;
+    },
+
+    // Safety net: a video must never stay frozen after a drag, or lose its speed.
     rescue(video) {
       if (video !== dragging && noteOf(video).frozen) unfreeze(video);
+      else keepSpeed(video);
     },
 
     // Leaves every video the way Instagram had it.

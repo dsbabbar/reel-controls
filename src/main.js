@@ -21,6 +21,8 @@
     inside: false, // inside the window
     movedAt: -1e9,
     awake: false, // moved since the last scroll
+    finger: false, // it was a finger on a touch screen
+    down: false, // pressed somewhere outside the bar, and not released yet
   };
 
   let current = null; // the video the bar belongs to
@@ -34,7 +36,7 @@
   let drawnAt = -1e9;
   let toastUntil = 0;
   const flash = { video: null, until: 0 }; // shown for a moment after a key press
-  const probe = { at: -1e9, video: null, onBar: false }; // what is under the mouse
+  const probe = { at: -1e9, video: null, onBar: false, onTheirs: false }; // what is under the mouse
   const middle = { at: -1e9, video: null }; // the video that fills most of the window
 
   // ---------------------------------------------------------------------------
@@ -90,16 +92,17 @@
     async toggleSound(video) {
       const loud = byKey;
       const on = !sound.isOn(video);
-      if (!(await sound.set(video, on))) say(video, "This video has no sound");
+      if ((await sound.set(video, on)) === "silent") say(video, "This video has no sound");
       else if (loud) say(video, on ? `Sound on, ${percent(sound.levelOf(video))}` : "Muted");
     },
 
-    setVolume: (video, value) => sound.setLevel(video, value),
+    setVolume: (video, value, drag) => sound.setLevel(video, value, drag),
 
     nudgeVolume(video, step) {
-      const from = sound.isOn(video) ? sound.levelOf(video) : 0;
+      const from = sound.isOn(video) || sound.waiting ? sound.levelOf(video) : 0;
       sound.setLevel(video, from + step);
-      if (byKey) say(video, sound.isOn(video) ? `Volume ${percent(sound.levelOf(video))}` : "Muted");
+      if (sound.waiting) say(video, "Click the page once to turn the sound on");
+      else if (byKey) say(video, sound.isOn(video) ? `Volume ${percent(sound.levelOf(video))}` : "Muted");
     },
 
     async savePicture(video) {
@@ -214,7 +217,7 @@
   function look(t) {
     if (t - probe.at < 150) return;
     probe.at = t;
-    probe.onBar = false;
+    probe.onBar = probe.onTheirs = false;
     probe.video = null;
     if (!mouse.inside) return;
     const onBar = document.elementFromPoint(mouse.x, mouse.y) === RC.host;
@@ -227,8 +230,12 @@
       probe.video = fine ? current : null;
     } else {
       probe.video = ig.videoAt(mouse.x, mouse.y);
+      probe.onTheirs = !!probe.video && ig.isSoundBox(mouse.x, mouse.y, probe.video);
     }
   }
+
+  // A mouse can rest on the bar and keeps it open that way. A finger can't.
+  const onBar = () => probe.onBar && !mouse.finger;
 
   function decide(t) {
     const recent = mouse.awake && t - mouse.movedAt < IDLE;
@@ -240,7 +247,7 @@
         guard("leaving full screen", player.toggleFull)(video);
         return { video: null, mode: "none" };
       }
-      const open = recent || video.paused || bar.busy || bar.popOpen || probe.onBar || t < flash.until;
+      const open = recent || video.paused || bar.busy || bar.popOpen || onBar() || t < flash.until;
       return { video, mode: open ? "bar" : "none" };
     }
 
@@ -253,7 +260,9 @@
     const video = probe.video;
     const always = settings.showMode === "always";
     if (video) {
-      const open = mouse.awake && (recent || video.paused || probe.onBar || bar.popOpen);
+      // Instagram's own volume slider unfolds where the bar would be.
+      if (probe.onTheirs) return { video, mode: "line" };
+      const open = mouse.awake && (recent || video.paused || onBar() || bar.popOpen);
       const flashed = flash.video === video && t < flash.until;
       return { video, mode: open || flashed || always ? "bar" : "line" };
     }
@@ -297,6 +306,9 @@
         liftAt = -1e9;
         bar.attach(current);
       }
+      // Opening under a button that is still down would steal the click: the
+      // page would see it go down, but never come up again.
+      if (mouse.down && mode !== "bar" && next.mode === "bar") next.mode = player.full ? "none" : "line";
       if (next.mode !== "none") next.mode = show(current, next.mode, t);
       if (next.mode !== mode) {
         mode = next.mode;
@@ -317,14 +329,15 @@
 
     // Instagram's buttons come and go, so look again a few times per second.
     // The bar never moves away while you are using it.
-    const opening = wanted === "bar" && mode !== "bar";
-    if (opening || t - liftAt > 400) {
+    const closed = mode !== "bar";
+    if ((wanted === "bar" && closed && lift !== null) || t - liftAt > 400) {
       liftAt = t;
       if (full || wanted !== "bar") lift = 0;
-      else if (opening || !(probe.onBar || bar.busy)) lift = ig.liftFor(video, area, bar.height);
+      else if (closed || !(probe.onBar || bar.busy || mouse.down)) lift = ig.liftFor(video, area, bar.height);
       silent = ig.soundControls(video).state === "none";
       player.rescue(video);
     }
+    if (lift === null) wanted = "line"; // no free place for the bar right now
     player.watch(video);
     bar.place(area, wanted === "bar" ? lift : 0);
     bar.draw({
@@ -371,7 +384,11 @@
 
   /** The video a key press is about. */
   function findVideo() {
-    if (player.full) return { video: player.full, near: true };
+    if (player.full && player.full.isConnected) return { video: player.full, near: true };
+    if (player.full) {
+      guard("leaving full screen", player.toggleFull)(player.full); // the video is gone
+      return { video: null, near: false };
+    }
     probe.at = -1e9;
     look(now());
     if (probe.video) return { video: probe.video, near: true };
@@ -385,39 +402,52 @@
     const on = (target, type, fn, options) =>
       target.addEventListener(type, guard(type, fn), { capture: true, passive: true, signal, ...options });
 
-    // Mouse
-    on(window, "pointermove", (e) => {
-      const moved = e.clientX !== mouse.x || e.clientY !== mouse.y || !mouse.inside;
+    // Mouse, pen or finger
+    const isFinger = (e) => e.pointerType === "touch";
+    const mouseAt = (e) => {
       mouse.x = e.clientX;
       mouse.y = e.clientY;
       mouse.inside = true;
+      mouse.finger = isFinger(e);
+      mouse.movedAt = now();
+      mouse.awake = true;
+      wake();
+    };
+    on(window, "pointermove", (e) => {
+      if (isFinger(e)) return;
+      if (!e.buttons) mouse.down = false; // released where we couldn't see it
       // Chrome also sends this event when the page moves under a still mouse.
-      if (moved) {
-        mouse.movedAt = now();
-        mouse.awake = true;
-        wake();
-      } else {
-        schedule();
-      }
+      if (e.clientX !== mouse.x || e.clientY !== mouse.y || !mouse.inside) mouseAt(e);
+      else schedule();
     });
     on(document.documentElement, "pointerleave", (e) => {
-      if (e.target !== document.documentElement) return;
+      if (e.target !== document.documentElement || isFinger(e)) return;
       mouse.inside = false;
       wake();
     });
     on(window, "pointerdown", (e) => {
       if (!e.isTrusted) return;
       keys.mouseUsed();
-      mouse.x = e.clientX;
-      mouse.y = e.clientY;
-      mouse.inside = true;
-      mouse.movedAt = now();
-      mouse.awake = true;
       sound.onInput(e);
-      if (e.target !== RC.host) bar.openMenu(false);
-      wake();
+      mouse.down = e.target !== RC.host;
+      bar.pressStarts(!mouse.down);
+      if (mouse.down) bar.openMenu(false);
+      mouseAt(e);
     });
-    on(window, "pointerup", (e) => e.isTrusted && sound.onInput(e));
+    const released = (e) => {
+      if (!e.isTrusted) return;
+      sound.onInput(e);
+      if (!mouse.down) return;
+      // The click comes right after this event, and for a finger a bit later.
+      const done = guard("release", () => {
+        mouse.down = false;
+        mouse.movedAt = now();
+        wake();
+      });
+      setTimeout(done, isFinger(e) ? 80 : 0);
+    };
+    on(window, "pointerup", released);
+    on(window, "pointercancel", released);
     on(
       window,
       "click",
@@ -427,7 +457,8 @@
         if (player.full && e.target === player.full) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          run("toggle", player.full);
+          // The second half of a double click on the full screen button lands here.
+          if (!player.fullIsNew) run("toggle", player.full);
         }
         sound.onInput(e, videoOf(e));
         wake();
@@ -435,7 +466,7 @@
       { passive: false }
     );
     on(window, "dblclick", (e) => {
-      if (e.isTrusted && player.full && e.target === player.full) run("toggleFull", player.full);
+      if (e.isTrusted && player.full && e.target === player.full && !player.fullIsNew) run("toggleFull", player.full);
     });
 
     // Scrolling
@@ -470,10 +501,13 @@
 
     // Videos. These events don't bubble, but they can be caught on the way down,
     // which also covers videos that don't exist yet.
-    const media = (type, fn) =>
+    const media = (type, fn, everywhere = false) =>
       on(document, type, (e) => {
-        if (e.target.localName !== "video") return;
-        fn(e.target);
+        const video = e.target;
+        if (video.localName !== "video") return;
+        // The small moving previews in a grid are not ours.
+        if (!everywhere && !ig.isPlayer(video)) return;
+        fn(video);
         schedule();
       });
     media("play", (v) => {
@@ -485,9 +519,12 @@
       player.keepSpeed(v);
       sound.onPlaying(v);
     });
-    media("pause", (v) => log(`pause ${RC.nameOf(v)} at ${v.currentTime.toFixed(1)}`));
-    media("seeked", (v) => player.onSeeked(v));
-    media("emptied", (v) => player.onEmptied(v));
+    media("pause", (v) => {
+      log(`pause ${RC.nameOf(v)} at ${v.currentTime.toFixed(1)}`);
+      sound.onPause(v);
+    }, true);
+    media("seeked", (v) => player.onSeeked(v), true);
+    media("emptied", (v) => player.onEmptied(v), true);
     media("loadedmetadata", () => {});
     media("ratechange", (v) => {
       log(`speed of ${RC.nameOf(v)} is ${v.playbackRate}`);
@@ -508,9 +545,10 @@
       else wake();
     });
 
-    // "Always visible" must also notice pop-ups that open or close by themselves.
+    // Some things happen without any event: a pop-up opens under an "always
+    // visible" bar, or Instagram removes the video that is in full screen.
     const timer = setInterval(() => {
-      if (settings.showMode === "always" && !document.hidden) wake();
+      if ((settings.showMode === "always" || player.full) && !document.hidden) wake();
     }, 700);
     signal.addEventListener("abort", () => clearInterval(timer));
   }
@@ -519,6 +557,8 @@
   // Starting and stopping
   // ---------------------------------------------------------------------------
 
+  const keepSpeeds = () => ig.allVideos().filter(ig.isPlayer).forEach(player.keepSpeed);
+
   let memory = null;
   function switchOn() {
     if (active) return;
@@ -526,12 +566,15 @@
       player.configure(settings, memory);
       sound.start(settings, memory);
       memory = null; // from here on, this tab knows better
+    } else {
+      sound.startAgain();
     }
     active = new AbortController();
+    RC.on = true;
     const begin = guard("start", () => {
       if (!active) return;
       bar.mount(fromBar);
-      ig.allVideos().forEach(player.keepSpeed); // videos that were already playing
+      keepSpeeds(); // of videos that were already playing
       wake();
     });
     listen(active.signal);
@@ -543,11 +586,13 @@
     if (!active) return;
     active.abort();
     active = null;
+    RC.on = false;
     cancelAnimationFrame(frame);
     clearTimeout(resting);
     frame = resting = 0;
     mode = "none";
     current = null;
+    sound.stop();
     player.reset();
     bar.unmount();
   }
@@ -598,6 +643,7 @@
       player.configure(settings);
       if (settings.enabled) switchOn();
       else switchOff();
+      if (active) keepSpeeds();
       wake();
     });
 

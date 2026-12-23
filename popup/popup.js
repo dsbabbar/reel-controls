@@ -73,12 +73,13 @@ async function lookAtTab() {
   const onInstagram = !!tab && /^https:\/\/www\.instagram\.com\//.test(tab.url || "");
   $("report").disabled = !onInstagram;
   if (!onInstagram) return;
-  try {
-    if (!(await askTab())) throw new Error("no answer");
-  } catch {
-    $("notice").hidden = false;
-    $("report").disabled = true;
+  // A page that has only just opened needs a moment before it can answer.
+  for (const wait of [0, 400, 800]) {
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    if (await askTab().catch(() => null)) return;
   }
+  $("notice").hidden = false;
+  $("report").disabled = true;
 }
 
 RC.loadSettings().then(fill);
