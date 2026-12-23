@@ -160,6 +160,26 @@ test("longer reel: Instagram runs out of loaded video", { path: LONG.replace("pi
   check("and it plays on from there", v.time > end + 0.5 && v.time < end + 5, [end, v.time]);
 });
 
+// Every small jump makes Instagram start the clock again.
+test("longer reel: a long and fast drag", { path: LONG }, async (s, check) => {
+  await s.sleep(1500);
+  await s.hover();
+  const track = await s.box("track");
+  await s.page.mouse.move(track.x + 5, track.cy);
+  await s.page.mouse.down();
+  for (let i = 0; i < 6; i++) {
+    await s.page.mouse.move(track.x + track.width * (i % 2 ? 0.02 : 0.18), track.cy, { steps: 40 });
+  }
+  await s.sleep(400);
+  const { time, rate } = await s.video();
+  await s.sleep(500);
+  const later = await s.video();
+  check("the picture stands still while you hold", rate === 0 && later.rate === 0 && later.time === time, [time, rate, later.time, later.rate]);
+  await s.page.mouse.up();
+  await s.sleep(400);
+  check("and plays on afterwards", (await s.video()).time > time && (await s.video()).rate === 1);
+});
+
 // The end of an older jump can be reported after the next one was asked for.
 test("longer reel: the end of an older jump comes late", { path: LONG }, async (s, check) => {
   await s.sleep(1500);

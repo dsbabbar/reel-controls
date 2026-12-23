@@ -101,7 +101,8 @@ There is no build step and there are no dependencies. Every file has one job:
 src/settings.js     settings and memory, shared with the popup
 src/log.js          the short diary behind "Copy report"
 src/instagram.js    everything that depends on how Instagram's page is built
-src/player.js       seeking, speed, frames, pictures, full screen
+src/player.js       jumping, speed, frames, pictures, full screen
+src/page.js         makes the jumps, inside Instagram's own page code
 src/sound.js        sound, through Instagram's own controls
 src/bar.js          the bar: drawing and buttons
 src/keys.js         keyboard shortcuts
@@ -113,8 +114,9 @@ icons/              made by scripts/make_icons.py
 tests/              see below
 ```
 
-Three things that are good to know before you change something:
+Four things that are good to know before you change something:
 
+- **Jumping.** Instagram loads longer reels in pieces. When you jump back to a part that isn't loaded while a later part is, its player skips ahead again to that later part. It avoids this for its own jumps with its own version of the video's `currentTime`. Extensions can't see that version, so `page.js` runs inside the page and jumps from there.
 - **Sound.** Instagram keeps one sound state for the whole site and gives it to every video that starts playing. Changing `video.muted` directly is forgotten at the next reel and leaves Instagram's icon wrong. `sound.js` therefore uses Instagram's own speaker button and volume slider.
 - **Speed.** Instagram sets the speed to 0 while a video loads and to 1 afterwards. `player.js` puts your speed back.
 - **Full screen.** Chrome makes everything outside a full screen element unclickable. So the page goes full screen, with the video and the bar in layers above it.
@@ -131,10 +133,16 @@ Run only some of them by giving part of a name:
 node tests/run.js sound
 ```
 
-One of the tests clicks, types and scrolls at random. Give it other numbers to try other combinations:
+Two tests do things at random: `monkey` clicks, types and scrolls, and `jumps` jumps around in longer reels. Give them other numbers to try other combinations:
 
 ```bash
 SEED=101,102,103 STEPS=100 node tests/run.js monkey
+```
+
+Run everything with videos that load in pieces, 4 seconds ahead:
+
+```bash
+PIECES=4 node tests/run.js
 ```
 
 ## License

@@ -3,6 +3,7 @@
 // must agree with what a person would expect.
 //
 // A failure prints its seed. Repeat it with: SEED=7 STEPS=200 node tests/run.js monkey
+// (ALL=1 also prints everything it did, LINES=200 more of the diary.)
 
 const { dice } = require("./lib");
 const STEPS = Number(process.env.STEPS || 60);
@@ -22,6 +23,7 @@ for (const seed of SEEDS) {
     // level null: any volume is fine. unsure: the same for the whole sound.
     const want = { sound: false, level: 1, speed: 1, paused: false, index: 0, unsure: false };
     const done = [];
+    let earlier = "";
 
     const key = async (k) => {
       // Outside Reels some keys only count with the mouse on the video.
@@ -231,7 +233,9 @@ for (const seed of SEEDS) {
       },
       "a new visit": async () => {
         await s.sleep(pick([0, 400]));
+        const left = await s.report(); // the diary ends with the page
         await s.goto(path);
+        earlier = `${left}\n\n--- a new visit ---\n\n`;
         await s.page.evaluate(() => { for (const p of fake.site.players) p.loop = true; });
         Object.assign(want, { index: 0, paused: false });
         // Your sound comes back with your first click or key press.
@@ -348,7 +352,8 @@ for (const seed of SEEDS) {
         check(`seed ${seed}, step ${i}: everything agrees after ${done.slice(-6).join(", ")}`, false, {
           want, saw: { index: v.index, paused: v.paused, muted: v.muted, volume: v.volume, rate: v.rate, site: v.site, siteVolume: v.siteVolume, bar: [b.count, b.mode, b.speed, b.sound] },
         });
-        console.log((await s.report()).split("\n").slice(-(process.env.LINES || 25)).join("\n"));
+        if (process.env.ALL) console.log(`Everything it did: ${done.join("; ")}`);
+        console.log((earlier + (await s.report())).split("\n").slice(-(process.env.LINES || 25)).join("\n"));
         return;
       }
       if (want.unsure || (want.sound && want.level === null && !want.paused)) {
@@ -360,6 +365,5 @@ for (const seed of SEEDS) {
       }
     }
     check(`${done.length} random actions`, true);
-    if (process.env.COUNT) console.log(`did ${seed}: ${done.join("; ")}`);
   });
 }

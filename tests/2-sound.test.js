@@ -427,3 +427,42 @@ test("large previews in Explore stay quiet when your sound is on", { path: "/ree
   const now = await s.page.evaluate(() => [...document.querySelectorAll("video")].map((v) => v.muted));
   check("a key press away from the previews leaves them alone", now.every(Boolean), now);
 });
+
+test("your volume survives switching the extension off and on", {}, async (s, check) => {
+  await s.click("sound");
+  const drag = async (part) => {
+    await s.hover();
+    const b = await s.box("sound");
+    await s.page.mouse.move(b.cx, b.cy, { steps: 2 });
+    await s.sleep(80);
+    const r = await s.box("volume");
+    await s.page.mouse.move(r.cx, r.cy);
+    await s.page.mouse.down();
+    await s.page.mouse.move(r.cx, r.y + r.height * (1 - part), { steps: 5 });
+    await s.page.mouse.up();
+    await s.sleep(500);
+  };
+  await drag(0.8);
+  const level = (await s.video()).volume;
+  check("80%", Math.abs(level - 0.8) < 0.03, level);
+  await s.page.keyboard.press("k");
+  await s.page.keyboard.press("m");
+  await s.sleep(400);
+  await drag(-0.1);
+  check("all the way down is muted", (await s.video()).muted);
+  await s.page.mouse.move(30, 500);
+  await s.page.keyboard.press("k");
+  await s.sleep(300);
+  await s.page.keyboard.press("k");
+  await s.sleep(200);
+  await s.page.evaluate(() => [...fake.site.players][0].speaker.click()); // Instagram's own speaker, while paused
+  await s.sleep(200);
+  for (const enabled of [false, true]) {
+    await s.sw.evaluate((x) => chrome.storage.sync.set({ enabled: x }), enabled);
+    await s.sleep(300);
+  }
+  await s.page.keyboard.press("k");
+  await s.sleep(900);
+  const v = await s.video();
+  check("the sound is back, at your volume", !v.muted && Math.abs(v.volume - level) < 0.011, [v.muted, v.volume, level]);
+});

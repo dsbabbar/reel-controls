@@ -25,6 +25,7 @@
   let sliderAt = -1e9; // your last use of that slider
   let speakerAt = -1e9; // your last click on Instagram's speaker
   let used = null; // the video that slider or speaker belongs to
+  let theirs = null; // the volume Instagram had saved when we were switched off
   let movedFrom = 1; // your volume before you began to move it
   let movedAt = -1e9;
   const startedAt = new WeakMap(); // when a video last started, Infinity after a pause
@@ -205,7 +206,7 @@
   function learn(video, volumeToo) {
     const { state } = RC.ig.soundControls(video);
     const on = video.paused && state ? state === "on" : !video.muted && video.volume > 0;
-    if (on !== wish) RC.log(`you turned the sound ${on ? "on" : "off"} with Instagram's own button`);
+    if (on !== wish) RC.log(`following Instagram: sound ${on ? "on" : "off"}`);
     wish = on;
     restoring = false;
     RC.remember({ soundOn: on });
@@ -254,8 +255,8 @@
     if (busy || holding || video.paused || video.muted || wish !== true || level === null) return;
     const { slider } = RC.ig.soundControls(video);
     if (!slider) return;
-    const theirs = Number(slider.getAttribute("aria-valuenow")) / 100;
-    if (Math.abs(theirs - stepFor(level)) > 0.06 && RC.budget(video, "comparing volumes", 3, 5000)) tellInstagram(video);
+    const shown = Number(slider.getAttribute("aria-valuenow")) / 100;
+    if (Math.abs(shown - stepFor(level)) > 0.06 && RC.budget(video, "comparing volumes", 3, 5000)) tellInstagram(video);
   }
 
   // Normally Instagram gives a new reel the right sound by itself. This only
@@ -352,12 +353,13 @@
       clicks += 1; // ends a change that is still being carried out
       wish = next = null;
       restoring = holding = false;
+      theirs = RC.ig.savedVolume();
     },
 
     /** Switched on again. Meanwhile you may have used Instagram's own buttons. */
     startAgain() {
       const main = RC.ig.mainVideo();
-      if (main) learn(main, true);
+      if (main) learn(main, RC.ig.savedVolume() !== theirs);
     },
 
     /** Starting point for this visit. */

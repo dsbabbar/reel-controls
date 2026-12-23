@@ -2,6 +2,7 @@
 // faster and slower. Every jump must end up where a person would expect it.
 //
 // A failure prints its seed. Repeat it with: SEED=7 STEPS=100 node tests/run.js jumps
+// (ALL=1 also prints everything it did, LINES=200 more of the diary.)
 
 const { dice } = require("./lib");
 const STEPS = Number(process.env.STEPS || 25);
@@ -170,11 +171,11 @@ for (const seed of SEEDS) {
         want: { low, high, after: ((Date.now() - at) / 1000).toFixed(2), paused, speed, index },
         saw: { time: v.time, duration: v.duration, seeking: v.seeking, paused: v.paused, rate: v.rate, index: v.index, bar: bar.time, skipped: v.counts.skipped },
       });
+      if (process.env.ALL) console.log(`Everything it did: ${done.join("; ")}`);
       const last = (text) => text.slice(-(process.env.LINES || 25)).join("\n");
       console.log(`${last((await s.report()).split("\n"))}\n\nIn the page:\n${last(await s.page.evaluate(() => trace))}`);
       return;
     }
     check(`${done.length} random jumps`, true);
-    if (process.env.COUNT) console.log(`did ${seed}: ${done.join("; ")}`);
   });
 }

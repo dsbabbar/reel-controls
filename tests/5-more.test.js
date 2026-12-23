@@ -407,6 +407,39 @@ test("reloading the extension replaces the bar in open tabs", {}, async (s, chec
   check("the new copy answers", /Reel Controls 2/.test(diary), String(diary).slice(0, 60));
 });
 
+test("a tab that was open before the extension was switched on", {}, async (s, check) => {
+  const id = s.sw.url().split("/")[2];
+  const tab = await s.ctx.newPage();
+  await tab.goto("chrome://extensions");
+  await tab.evaluate((x) => chrome.management.setEnabled(x, false), id);
+  await s.page.bringToFront();
+  await s.goto("/reels/");
+  check("no bar yet", (await s.bar()).count === 0);
+  const fresh = s.ctx.waitForEvent("serviceworker", { timeout: 8000 });
+  await tab.evaluate((x) => chrome.management.setEnabled(x, true), id);
+  s.sw = await fresh;
+  await tab.close();
+  await s.page.bringToFront();
+  check("the bar starts by itself", await s.until(async () => (await s.bar()).count === 1));
+
+  // Instagram has its own version of "currentTime", which the jumps must use.
+  await s.page.evaluate(() => {
+    const video = document.querySelector("video");
+    const { get, set } = Object.getOwnPropertyDescriptor(video, "currentTime") || Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime");
+    window.jumps = [];
+    Object.defineProperty(video, "currentTime", { configurable: true, get, set(t) { jumps.push(t); set.call(this, t); } });
+  });
+  for (const [key, goal, when] of [["5", 10, "right away"], ["3", 6, "after a reload, once"]]) {
+    await s.page.evaluate(() => { jumps.length = 0; });
+    await s.page.keyboard.press(key);
+    await s.sleep(300);
+    const { time } = await s.video();
+    const jumps = await s.page.evaluate(() => jumps);
+    check(`jumps the way Instagram does, ${when}`, time >= goal && time < goal + 1 && jumps.filter((t) => t === goal).length === 1, [time, jumps]);
+    if (goal === 10) await reloadExtension(s);
+  }
+});
+
 test("updating from version 1", { noReport: true }, async (s, check) => {
   // What version 1 stored, and the element its script left in an open tab.
   await s.sw.evaluate(() => chrome.storage.sync.set({ speed: 1.5, volume: 0.6, soundOn: true, keepSound: true, rememberVolume: true, skipSeconds: 10 }));

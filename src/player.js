@@ -61,7 +61,7 @@
   /** The note, without a jump that didn't begin within a second: it never will. */
   function jumpOf(video) {
     const note = noteOf(video);
-    const lost = note.sent !== null && !note.begun && performance.now() - note.sentAt > 1000;
+    const lost = note.sent !== null && !note.begun && !video.seeking && performance.now() - note.sentAt > 1000;
     if (lost) note.target = note.sent = null;
     return note;
   }
@@ -108,6 +108,7 @@
   // Instagram's player can also skip ahead by itself on a slow connection: when
   // it runs out of loaded video and a later piece is there already, because you
   // jumped forward and back. You would miss everything in between, so go back.
+  // Less than a second is fine: then it only steps over a tiny hole.
   function onSeeking(video) {
     const note = jumpOf(video);
     const to = video.currentTime;
@@ -116,7 +117,7 @@
       return;
     }
     const from = note.target === null ? note.shown : note.target;
-    if (from === null || !skippedAhead(video, from, to)) return;
+    if (from === null || to - from < 1 || !skippedAhead(video, from, to)) return;
     RC.log(`Instagram skipped from ${from.toFixed(1)} to ${to.toFixed(1)} in ${RC.nameOf(video)}`);
     if (!RC.budget(video, "skipping ahead", 4, 4000)) return;
     note.target = from;
@@ -219,7 +220,9 @@
     const rate = video.playbackRate;
     if (rate === 0) return;
     if (video === dragging) {
-      if (RC.budget(video, "freeze", 40, 2000)) freeze(video);
+      // A fast drag makes Instagram start the clock dozens of times a second.
+      if (RC.budget(video, "freeze", 200, 2000)) freeze(video);
+      else RC.whenCalm(video, "freeze", 200, () => keepSpeed(video));
       return;
     }
     const want = speedOf(video);
