@@ -275,3 +275,28 @@ test("the bar never lies on top of the page's navigation or a menu", { path: "/"
   await s.sleep(1300);
   check("back when it is closed", (await s.bar()).mode === "bar", (await s.bar()).mode);
 });
+
+test("small window: the bar goes straight to its place after full screen", { viewport: { width: 1000, height: 700 } }, async (s, check) => {
+  await s.hover();
+  await s.page.keyboard.press("k"); // paused, so the bar stays open
+  const before = (await s.bar()).y;
+  const places = () =>
+    s.page.evaluate(async () => {
+      const bar = document.querySelector("[data-reel-controls]").shadowRoot.querySelector(".bar");
+      const seen = [];
+      const end = performance.now() + 700;
+      while (performance.now() < end) {
+        await new Promise(requestAnimationFrame);
+        seen.push(Math.round(bar.getBoundingClientRect().y));
+      }
+      return [...new Set(seen)];
+    });
+  for (const what of ["into", "out of"]) {
+    await s.page.keyboard.press("f");
+    await s.until(async () => (await s.isFull()) === (what === "into"));
+    await s.sleep(60);
+    const seen = await places();
+    check(`${what} full screen: it doesn't jump`, seen.length === 1, seen);
+  }
+  check("back where it was", Math.abs((await s.bar()).y - before) < 1, [(await s.bar()).y, before]);
+});

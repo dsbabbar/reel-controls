@@ -30,6 +30,7 @@
   let scrolledAt = -1e9;
   let lift = 0;
   let liftAt = -1e9;
+  let wasFull = false;
   let silent = false; // the current video has no sound track
   let frame = 0;
   let resting = 0;
@@ -326,6 +327,11 @@
     const full = !!player.full;
     const area = areaOf(video);
     if (area.width < 150 || area.height < 90) return "none";
+    if (full !== wasFull) {
+      wasFull = full;
+      mode = "none"; // a new place, so begin again
+      liftAt = -1e9;
+    }
 
     // Instagram's buttons come and go, so look again a few times per second.
     // The bar never moves away while you are using it.
@@ -480,7 +486,10 @@
       mouse.awake = false;
       wake();
     });
-    on(window, "resize", wake);
+    on(window, "resize", () => {
+      liftAt = -1e9;
+      wake();
+    });
 
     // Keyboard
     on(

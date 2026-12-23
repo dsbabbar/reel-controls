@@ -154,15 +154,27 @@ class Player {
     this.speaker = press(null, () => this.speakerPressed());
     this.rail = el("div", { role: "slider", tabindex: 0, "aria-label": "Adjust volume", "aria-orientation": "vertical", "aria-valuemin": 0, "aria-valuemax": 100, class: "rail" });
     this.box = el("div", { class: "sound", role: "presentation" }, el("div", { class: "pill" }, this.speaker, this.rail));
-    this.box.addEventListener("mouseenter", () => this.box.classList.add("open"));
-    this.box.addEventListener("mouseleave", () => this.dragging || this.box.classList.remove("open"));
+    // The slider is unfolded while the mouse is on it or while it has the focus.
+    const state = { hover: false, focus: false };
+    const unfold = (change) => { Object.assign(state, change); this.box.classList.toggle("open", state.hover || state.focus); };
+    this.box.addEventListener("mouseenter", () => unfold({ hover: true }));
+    this.box.addEventListener("mouseleave", () => this.dragging || unfold({ hover: false }));
     this.box.addEventListener("click", (e) => e.stopPropagation());
+    document.addEventListener("click", (e) => { if (this.dragging) { e.stopPropagation(); e.preventDefault(); } }, true);
     const part = (e) => { const r = this.rail.getBoundingClientRect(); return Math.max(0, Math.min(1, (r.bottom - e.clientY) / r.height)); };
     this.rail.addEventListener("mousedown", (e) => {
       if (this.silent) return;
       e.preventDefault(); this.dragging = true; this.rail.focus({ preventScroll: true }); this.setBoth(part(e), false);
       const move = (e) => this.setBoth(part(e), false);
-      const up = (e) => { this.setBoth(part(e), true); this.dragging = false; document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); };
+      const up = (e) => {
+        this.setBoth(part(e), true);
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", up);
+        requestAnimationFrame(() => {
+          this.dragging = false;
+          if (!this.box.contains(document.elementFromPoint(e.clientX, e.clientY))) unfold({ hover: false });
+        });
+      };
       document.addEventListener("mousemove", move);
       document.addEventListener("mouseup", up);
     });
@@ -173,11 +185,11 @@ class Player {
       const to = { ArrowUp: from + 0.1, ArrowRight: from + 0.1, ArrowDown: from - 0.1, ArrowLeft: from - 0.1, Home: 0, End: 1 }[e.key];
       if (to === undefined) return;
       e.preventDefault(); e.stopPropagation();
-      this.box.classList.add("open");
+      unfold({ focus: true });
       const value = Math.round(Math.max(0, Math.min(1, to)) * 100) / 100;
       if (!(this.muted && value === 0)) this.setBoth(value, true);
     });
-    this.rail.addEventListener("focusout", () => this.box.classList.remove("open"));
+    this.rail.addEventListener("focusout", () => unfold({ focus: false }));
     this.paint();
     return this.box;
   }
@@ -232,10 +244,20 @@ class Player {
     video.addEventListener("pause", () => { counts.pauses++; this.catcher.classList.add("paused"); });
     video.addEventListener("ended", () => { if (this.loop) { video.currentTime = 0; video.play(); } });
     if (query.has("slow")) video.addEventListener("seeking", () => this.buffer(120));
-    // Press and hold for double speed
-    let timer = 0, fast = false;
-    this.catcher.addEventListener("mousedown", () => { timer = setTimeout(() => { fast = this.pressed = true; video.playbackRate = 2; }, 500); });
-    document.addEventListener("mouseup", () => { clearTimeout(timer); if (fast) { fast = false; video.playbackRate = 1; } });
+    // Press and hold for double speed. A paused reel plays only while you hold it.
+    let timer = 0, fast = false, wasPaused = false;
+    this.catcher.addEventListener("mousedown", () => {
+      clearTimeout(timer);
+      this.pressed = false;
+      timer = setTimeout(() => { fast = this.pressed = true; wasPaused = video.paused; if (wasPaused) this.play(); video.playbackRate = 2; }, 500);
+    });
+    document.addEventListener("mouseup", () => {
+      clearTimeout(timer);
+      if (!fast) return;
+      fast = false;
+      if (wasPaused) video.pause();
+      video.playbackRate = 1;
+    });
   }
 
   paint() {
@@ -363,7 +385,7 @@ function gridPage() {
     const video = el("video", { playsinline: "", loop: "" });
     video.muted = true;
     grid.append(el("a", { href: `/someone/reel/${media}/` }, video));
-    fetch("/media/" + media).then((r) => r.blob()).then((b) => { video.src = URL.createObjectURL(b); video.play(); });
+    fetch("/media/" + media).then((r) => r.blob()).then((b) => { video.src = URL.createObjectURL(b); video.play().catch(() => {}); });
   }
   main.append(grid);
 }

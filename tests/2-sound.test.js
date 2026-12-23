@@ -371,3 +371,43 @@ test("volume before the first click on a page", { untouched: true }, async (s, c
   await s.page.mouse.click(20, 400);
   check("one click later the sound is on, at that volume", await s.until(async () => loud(await s.video(), 0.2), 2000), await s.video());
 });
+
+test("keys after using Instagram's own slider", {}, async (s, check) => {
+  await clickIgSpeaker(s);
+  await s.page.evaluate(() => [...fake.site.players][0].rail.focus()); // where a click on it leaves the focus
+  await s.page.keyboard.press("Shift+ArrowDown");
+  await s.sleep(900);
+  check("95%", loud(await s.video(), 0.95), await s.video());
+  await s.page.keyboard.press("k");
+  await s.sleep(50);
+  await s.page.keyboard.press("k");
+  await s.sleep(800);
+  check("still 95% after a pause", loud(await s.video(), 0.95), await s.video());
+  await s.page.keyboard.press("ArrowDown");
+  await s.sleep(400);
+  check("the plain arrow keys still move their slider", loud(await s.video(), 0.8) || loud(await s.video(), 0.9), await s.video());
+});
+
+test("Instagram's slider, then its speaker, then ours, all within a second", {}, async (s, check) => {
+  await clickIgSpeaker(s);
+  await s.page.evaluate(() => document.querySelector("[data-reel-controls]").style.setProperty("display", "none", "important"));
+  const at = await s.page.evaluate(() => { const r = [...fake.site.players][0].speaker.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+  await s.page.mouse.move(at[0], at[1], { steps: 3 });
+  await s.sleep(350);
+  const rail = await s.page.evaluate(() => { const r = [...fake.site.players][0].rail.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y, h: r.height }; });
+  await s.page.mouse.move(rail.x, rail.y + rail.h * 0.4, { steps: 3 });
+  await s.page.mouse.down();
+  await s.page.mouse.up();
+  await s.sleep(60);
+  const chosen = (await s.video()).volume;
+  check("about 60%", Math.abs(chosen - 0.6) < 0.05, chosen);
+  await s.page.mouse.move(at[0], at[1], { steps: 2 });
+  await s.page.mouse.down();
+  await s.page.mouse.up();
+  await s.sleep(200);
+  check("muted", muted(await s.video()), await s.video());
+  await s.page.evaluate(() => document.querySelector("[data-reel-controls]").style.setProperty("display", "block", "important"));
+  await s.page.keyboard.press("m");
+  await s.sleep(700);
+  check("on again at the volume you chose", loud(await s.video(), chosen), [await s.video(), chosen]);
+});

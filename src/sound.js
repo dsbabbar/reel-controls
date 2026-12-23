@@ -24,6 +24,7 @@
   let holding = false; // you are dragging Instagram's volume slider
   let sliderAt = -1e9; // your last use of that slider
   let speakerAt = -1e9; // your last click on Instagram's speaker
+  let used = null; // the video that slider or speaker belongs to
   let movedFrom = 1; // your volume before you began to move it
   let movedAt = -1e9;
   const startedAt = new WeakMap(); // when a video last started, Infinity after a pause
@@ -210,14 +211,14 @@
     RC.remember({ soundOn: on });
     const drag = holding ? "goes on" : null;
     if (on && (volumeToo || level === null)) choose(video.volume, drag);
-    if (!on && volumeToo && level !== null) choose(0, drag);
+    if (!on && volumeToo && level !== null && video.volume < 0.01) choose(0, drag);
   }
 
   function onVolumeChange(video) {
     const t = now();
     RC.whenCalm(video, "compare volumes", 350, () => compare(video));
     if (!busy) {
-      if (holding || t - sliderAt < 700) {
+      if (video === used && (holding || t - sliderAt < 700)) {
         learn(video, true);
         return;
       }
@@ -225,7 +226,8 @@
       // used a sound button we didn't recognise.
       const settled = !video.paused && t - (startedAt.get(video) || 0) > 700;
       const news = wish === null ? !video.muted : video.muted === wish;
-      if (t - speakerAt < 700 || (settled && news && t - lastInput < 600)) learn(video, false);
+      const clicked = video === used && t - speakerAt < 700;
+      if (clicked || (settled && news && t - lastInput < 600)) learn(video, false);
     }
     keepLevel(video);
   }
@@ -276,9 +278,16 @@
     if (RC.budget(video, "sound", 2, 4000)) return set(video, wish);
   }
 
+  // Instagram's slider keeps the keyboard focus after you used it, but only
+  // these keys move it, and not when they were one of our own shortcuts.
+  const movesSlider = (event) =>
+    event.type !== "keydown" || (/^(Arrow|Home$|End$|Page)/.test(event.key) && !event.defaultPrevented);
+
   /** Every real click and key press on the page ends up here. */
   function onInput(event, video) {
-    const slider = event.target.closest && event.target.closest('[role=slider][aria-orientation="vertical"]');
+    const { target } = event;
+    const slider =
+      movesSlider(event) && target.closest && target.closest('[role=slider][aria-orientation="vertical"]');
     if (event.type === "pointerdown") {
       holding = !!slider;
       if (holding) movedFrom = level || 1;
@@ -289,13 +298,15 @@
     }
     if (slider) {
       sliderAt = now();
+      used = RC.ig.videoOf(slider);
       clicks += 1;
     }
 
     if (event.type === "click" && video) {
       const { button } = RC.ig.soundControls(video);
-      if (button && button.contains(event.target)) {
+      if (button && button.contains(target)) {
         speakerAt = now();
+        used = video;
         clicks += 1;
         next = null;
         setTimeout(RC.guard("speaker", () => busy || learn(video, false)), 150);

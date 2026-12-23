@@ -193,6 +193,15 @@
     return { button, slider, state };
   }
 
+  /** The video that one of these controls belongs to. */
+  function videoOf(control) {
+    for (let el = control; el; el = el.parentElement) {
+      const video = el.querySelector("video");
+      if (video) return video;
+    }
+    return null;
+  }
+
   /** Is this point on Instagram's speaker, or on the slider that unfolds from it? */
   function isSoundBox(x, y, video) {
     const el = under(x, y)[0];
@@ -314,6 +323,7 @@
     isUncovered,
     mainVideo,
     soundControls,
+    videoOf,
     isSoundBox,
     savedVolume,
     suggestVolume,
