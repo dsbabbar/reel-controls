@@ -95,6 +95,7 @@ class Session {
     if (options.settings) await s.sw.evaluate((x) => chrome.storage.sync.set(x), options.settings);
     if (options.memory) await s.sw.evaluate((x) => chrome.storage.local.set(x), options.memory);
     s.page = s.ctx.pages()[0] || (await s.ctx.newPage());
+    await s.page.bringToFront(); // or Chrome refuses full screen
     s.page.on("pageerror", (e) => s.problems.push(e.message));
     s.page.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && s.problems.push(m.text()));
     if (options.before) await s.page.addInitScript(options.before);

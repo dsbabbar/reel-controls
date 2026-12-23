@@ -385,11 +385,12 @@
   function draw(view) {
     const { time, duration, paused, soundOn, level, speed, settings, full, silent } = view;
     const known = Number.isFinite(duration) && duration > 0;
-    const part = known ? Math.min(1, time / duration) : 0;
-    const scale = `scaleX(${part.toFixed(4)})`;
+    // Steps of half a pixel. Anything finer is work that nobody can see.
+    const x = known ? Math.round(Math.min(1, time / duration) * trackWidth * 2) / 2 : 0;
+    const scale = `scaleX(${(x / trackWidth).toFixed(4)})`;
     move(ui.line, scale);
     move(ui.fill, scale);
-    move(ui.knob, `translateX(${(part * trackWidth).toFixed(1)}px)`);
+    move(ui.knob, `translateX(${x}px)`);
     move(ui.loaded, `scaleX(${known ? view.loaded.toFixed(3) : 0})`);
     has(ui.stage, "live", !known);
 

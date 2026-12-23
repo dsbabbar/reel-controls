@@ -30,6 +30,8 @@
   let liftAt = -1e9;
   let silent = false; // the current video has no sound track
   let frame = 0;
+  let resting = 0;
+  let drawnAt = -1e9;
   let toastUntil = 0;
   const flash = { video: null, until: 0 }; // shown for a moment after a key press
   const probe = { at: -1e9, video: null, onBar: false }; // what is under the mouse
@@ -174,7 +176,8 @@
   // The bar sits outside Instagram's lists, so the browser wouldn't scroll them.
   // Reels moves one video per swipe, like it does without the bar. A swipe on a
   // touchpad keeps sending events for a second or more while it slows down, so
-  // the next one only counts after a short rest or when it speeds up again.
+  // the next one only counts after a short rest, or when it speeds up again or
+  // turns around.
   const wheel = { at: -1e9, size: 0, sum: 0, doneAt: -1e9, done: false };
   function scroll(video, event) {
     if (player.full) return;
@@ -188,7 +191,9 @@
     const size = Math.abs(pixels);
     const rested = t - wheel.at > 150;
     const faster = t - wheel.doneAt > 600 && size > wheel.size * 2 + 5;
-    if (rested || faster) {
+    const turned = pixels * wheel.sum < 0;
+    if (turned) wheel.doneAt = -1e9;
+    if (rested || faster || turned) {
       wheel.sum = 0;
       wheel.done = false;
     }
@@ -280,6 +285,7 @@
   function draw(t) {
     frame = 0;
     if (!active) return;
+    drawnAt = t;
     if (!RC.alive()) {
       stop("the extension was reloaded or removed");
       return;
@@ -310,9 +316,12 @@
     if (area.width < 150 || area.height < 90) return "none";
 
     // Instagram's buttons come and go, so look again a few times per second.
-    if (t - liftAt > 400) {
+    // The bar never moves away while you are using it.
+    const opening = wanted === "bar" && mode !== "bar";
+    if (opening || t - liftAt > 400) {
       liftAt = t;
-      lift = full || wanted !== "bar" ? 0 : ig.liftFor(video, area, bar.height);
+      if (full || wanted !== "bar") lift = 0;
+      else if (opening || !(probe.onBar || bar.busy)) lift = ig.liftFor(video, area, bar.height);
       silent = ig.soundControls(video).state === "none";
       player.rescue(video);
     }
@@ -333,7 +342,16 @@
     return wanted;
   }
 
+  // 30 times a second is plenty for a progress bar. The browser rests in between.
   function schedule() {
+    if (frame || resting || !active) return;
+    const rest = drawnAt + 30 - now();
+    if (rest > 0) resting = setTimeout(drawSoon, rest);
+    else drawSoon();
+  }
+  function drawSoon() {
+    clearTimeout(resting);
+    resting = 0;
     if (!frame && active) frame = requestAnimationFrame(guardedDraw);
   }
   const guardedDraw = (t) => {
@@ -341,10 +359,10 @@
     if (mode !== "none") schedule(); // keep going after an unexpected error
   };
 
-  /** Something changed: have a look. */
+  /** Something changed: have a look right away. */
   function wake() {
     probe.at = -1e9;
-    schedule();
+    drawSoon();
   }
 
   // ---------------------------------------------------------------------------
@@ -461,6 +479,7 @@
     media("play", (v) => {
       log(`play ${RC.nameOf(v)}`);
       player.keepSpeed(v);
+      sound.onPlay(v);
     });
     media("playing", (v) => {
       player.keepSpeed(v);
@@ -525,7 +544,8 @@
     active.abort();
     active = null;
     cancelAnimationFrame(frame);
-    frame = 0;
+    clearTimeout(resting);
+    frame = resting = 0;
     mode = "none";
     current = null;
     player.reset();
