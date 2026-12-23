@@ -344,8 +344,8 @@ test("the wheel over the bar scrolls Instagram", {}, async (s, check) => {
   check("only the thin line until the mouse moves", (await s.bar()).mode === "line", (await s.bar()).mode);
 
   // Swipes on a touchpad: they start quickly and slowly fade out.
-  const swipe = async () => {
-    for (const size of [6, 30, 80, 120, 105, 90, 78, 67, 58, 50, 43, 37, 32, 27, 23, 20, 17, 14, 12, 10, 8, 7, 6, 5, 4, 3, 3, 2, 2, 1, 1, 1]) {
+  const swipe = async (...sizes) => {
+    for (const size of sizes) {
       await s.page.mouse.wheel(0, size);
       await s.sleep(30);
     }
@@ -353,7 +353,12 @@ test("the wheel over the bar scrolls Instagram", {}, async (s, check) => {
   await s.hover();
   const b = await s.box("next");
   await s.page.mouse.move(b.cx, b.cy, { steps: 3 });
-  await swipe();
+  for (let i = 0; i < 3; i++) {
+    await swipe(2, 5, 9, 12, 10, 7, 4, 2, 1);
+    await s.sleep(250);
+  }
+  check("brushing the touchpad by accident does nothing", (await s.video()).index === 1 && (await s.bar()).mode === "bar", (await s.video()).index);
+  await swipe(6, 30, 80, 120, 105, 90, 78, 67, 58, 50, 43, 37, 32, 27, 23, 20, 17, 14, 12, 10, 8, 7, 6, 5, 4, 3, 3, 2, 2, 1, 1, 1);
   await s.sleep(900);
   check("a touchpad swipe over the bar is one reel", (await s.video()).index === 2, (await s.video()).index);
   await s.hover();
@@ -361,6 +366,17 @@ test("the wheel over the bar scrolls Instagram", {}, async (s, check) => {
   await s.page.mouse.wheel(0, -120);
   await s.sleep(1100);
   check("and back", (await s.video()).index === 1, (await s.video()).index);
+
+  await s.hover();
+  const track = await s.box("track");
+  await s.page.mouse.move(track.x + track.width * 0.3, track.cy);
+  await s.page.mouse.down();
+  await s.page.mouse.move(track.x + track.width * 0.5, track.cy, { steps: 5 });
+  await s.page.mouse.wheel(0, 120);
+  await s.sleep(900);
+  v = await s.video();
+  check("not while you drag the seek bar", v.index === 1 && Math.abs(v.time - v.duration / 2) < 0.2, [v.index, v.time]);
+  await s.page.mouse.up();
 });
 
 test("volume slider opens without moving anything", {}, async (s, check) => {

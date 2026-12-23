@@ -181,10 +181,11 @@
   // Reels moves one video per swipe, like it does without the bar. A swipe on a
   // touchpad keeps sending events for a second or more while it slows down, so
   // the next one only counts after a short rest, or when it speeds up again or
-  // turns around.
+  // turns around. Brushing the touchpad by accident doesn't count: Instagram
+  // ignores small movements too.
   const wheel = { at: -1e9, size: 0, sum: 0, doneAt: -1e9, done: false };
   function scroll(video, event) {
-    if (player.full) return;
+    if (player.full || bar.busy) return;
     const scroller = ig.scrollerOf(video);
     const pixels = event.deltaY * [1, 32, scroller.clientHeight][event.deltaMode];
     if (!ig.stopsPerVideo(scroller)) {
@@ -204,7 +205,7 @@
     wheel.at = t;
     wheel.size = size;
     wheel.sum += pixels;
-    if (wheel.done || Math.abs(wheel.sum) < 20 || t - wheel.doneAt < 500) return;
+    if (wheel.done || Math.abs(wheel.sum) < 80 || t - wheel.doneAt < 500) return;
     wheel.done = true;
     wheel.doneAt = t;
     scroller.scrollBy({ top: Math.sign(wheel.sum) * scroller.clientHeight * 0.9, behavior: "smooth" });
