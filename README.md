@@ -1,107 +1,148 @@
 # Reel Controls for Instagram
 
-A Chrome extension that adds the video controls Instagram leaves out on desktop: a **seek bar** you can click and drag, plus playback speed, volume, frame stepping, keyboard shortcuts, screenshots, picture-in-picture and full screen.
+A Chrome extension that gives Instagram on your computer the video controls it leaves out: a **seek bar** you can click and drag, plus playback speed, volume, frame by frame stepping, keyboard shortcuts, pictures, picture in picture and full screen.
 
-Works on reels, feed videos, posts and stories at `instagram.com`.
+Works on reels, feed videos, posts and stories at `www.instagram.com`.
 
-![Control bar on a reel](docs/screenshot.png)
+![The control bar on a reel, next to the settings window](docs/screenshot.png)
 
 ## Features
 
-- **Seek bar**: click anywhere to jump, drag to scrub, hover to see the time. Shows buffered progress.
-- **Skip buttons**: back / forward by 5 seconds (change it to 2, 3, 10 or 15 in settings).
-- **Frame stepping**: go one frame back or forward (pauses the video).
-- **Playback speed**: 0.25x to 3x. Optionally remembered across reels.
-- **Volume slider**: fine control, not just mute. Scroll over the speaker icon to adjust. Optionally remembered.
-- **Sound stays on**: once you unmute a reel (with this extension or Instagram's own speaker button), the next reels you scroll to play with sound at your last volume. Mute again and they go back to silent. Can be turned off in settings.
-- **Save frame**: downloads the current frame as a full-resolution PNG.
-- **Picture-in-picture** and **full screen**.
+- **Seek bar**: click anywhere to jump there, or drag to look for a moment. The picture follows while you drag and stands still while you hold.
+- **Skip buttons**: 5 seconds back or forward. You can change that to 2, 3, 10 or 15.
+- **Frame by frame**: step one picture back or forward, at any frame rate.
+- **Speed**: 0.25x to 3x. It stays the same for the next reels, also when a reel has to load.
+- **Volume**: hold the mouse over the speaker for a slider.
+- **Sound that stays**: turn the sound on or off once, with this bar or with Instagram's own button, and every next reel follows, at your volume. Instagram's own icons always show the right state.
+- **Save a picture**: downloads the current frame in full size.
+- **Picture in picture** and **full screen**. Full screen shows the whole video without cropping it.
 - **Elapsed or remaining time**: click the time to switch.
-- **Show on hover or always visible**: your choice in the toolbar popup.
-- Adapts to small videos by hiding less important buttons (all still work by keyboard).
+- **Out of the way**: the bar shows when you move the mouse over a video and leaves a thin progress line when you stop. It moves up when Instagram has a caption, a button or a reply box at the bottom, and disappears under pop-ups. Prefer to see it all the time? There is a setting for that.
+- **Mouse, touchpad or touch screen**: on a touch screen, tap the video to bring up the bar.
+- On small videos the less important buttons are left out. Their keyboard shortcuts still work.
 
 ## Keyboard shortcuts
 
-Shortcuts act on the video under your mouse, or the main video on screen. They are ignored while you type in a text box (comments, DMs, search).
+Shortcuts are for the video under your mouse, or otherwise the main video on the screen. They do nothing while you type.
 
-| Key | Action |
+| Key | What it does |
 | --- | --- |
-| `K` or `Space`* | Play / pause |
-| `←` / `→` | Back / forward by the skip amount |
-| `Shift` + `←` / `→` | Back / forward 1 second |
-| `J` / `L` | Back / forward 10 seconds |
-| `,` / `.` | Previous / next frame |
+| `Space` or `K` | Play or pause |
+| `←` `→` | Back or forward by the skip amount |
+| `Shift` + `←` `→` | Back or forward 1 second |
+| `J` `L` | Back or forward 10 seconds |
+| `,` `.` | Previous or next frame |
 | `0` to `9` | Jump to 0% to 90% |
 | `Home` | Back to the start |
-| `<` `>` or `[` `]` | Slower / faster |
-| `R` | Reset speed to 1x |
-| `M` | Mute / unmute |
-| `Shift` + `↑` / `↓` | Volume up / down |
-| `S` | Save current frame as PNG |
-| `P` | Picture-in-picture |
+| `[` `]` or `<` `>` | Slower or faster |
+| `R` | Normal speed |
+| `M` | Sound on or off |
+| `Shift` + `↑` `↓` | Volume |
+| `S` | Save this picture |
+| `P` | Picture in picture |
 | `F` | Full screen |
-| `Alt` + `Shift` + `S` | Save frame (Chrome-level shortcut, see below) |
 
-\* Space only when the mouse is over a video, so it still scrolls the page elsewhere.
+Good to know:
+
+- `Space`, the arrow keys and `Home` work on Reels pages, and on other pages while the mouse is on a video. Everywhere else they scroll the page as usual.
+- On Reels, `Space` always pauses. Use `↓` and `↑` to go to the next or previous reel, like before.
+- In stories, pop-up posts and posts with several slides, `←` and `→` stay Instagram's, so you can still go to the next one. Use `J`, `L` or `Shift` with the arrows to skip there.
+- In full screen, `↑` and `↓` change the volume, a click pauses and a double click leaves.
 
 ## Install
 
-The extension isn't on the Chrome Web Store, so you load it yourself (takes a minute):
+The extension isn't in the Chrome Web Store, so you load it yourself. You need Chrome 114 or newer.
 
-1. Download this repository: green **Code** button, then **Download ZIP**, and unzip it. (Or `git clone` it.)
+1. Download this repository with the green **Code** button, then **Download ZIP**, and unzip it.
 2. Open `chrome://extensions` in Chrome.
 3. Turn on **Developer mode** (top right).
-4. Click **Load unpacked** and pick the unzipped `reel-controls` folder (the one containing `manifest.json`).
-5. Open or refresh Instagram. Hover over any video.
+4. Click **Load unpacked** and pick the unzipped folder, the one with `manifest.json` in it.
+5. Open Instagram and move the mouse over a video.
 
-Pin the extension (puzzle icon in the toolbar, then the pin) to reach its settings quickly.
+To reach the settings quickly, pin the extension: click the puzzle icon in the toolbar, then the pin.
 
-To update later, download the new version, replace the folder, and click the reload icon on the extension's card in `chrome://extensions`.
+### Update
+
+1. Download the new version and replace the files in your folder.
+2. Open `chrome://extensions` and click the round arrow on the Reel Controls card.
+3. Refresh your open Instagram tabs.
+
+Your settings stay.
 
 ## Settings
 
-Click the extension's toolbar icon:
+Click the extension's icon in the toolbar:
 
-- On / off switch
-- Control bar: **Show on hover** or **Always visible**
-- Skip amount
-- Remember speed, remember volume
-- Keep sound on when scrolling to the next reel
-- Show remaining time
-- Enable / disable keyboard shortcuts
+- On or off
+- Show the bar on hover, or always
+- How far the skip buttons and arrow keys go
+- Keep my speed for the next reels
+- Remember my sound between visits
+- Show the remaining time
+- Keyboard shortcuts on or off
+
+Changes work right away in tabs that are already open.
+
+## Something wrong?
+
+Right after it happens, click the extension's icon and then **Copy report**. That copies a short list of what the extension just did in this tab, such as "sound on for v3" or "speed of v3 is 1.5". Paste it into a new [issue](https://github.com/dsbabbar/reel-controls/issues) and add what you saw. The report has no names, links, messages or typed text in it, and nothing is sent by itself.
 
 ## Notes
 
-- **Screenshots.** The frame is normally read straight from the video. If Instagram ever serves a video in a way Chrome won't let extensions read, the extension falls back to capturing the visible tab, which Chrome only allows after a direct gesture on the extension. If you see "Screenshot blocked", press `Alt+Shift+S` (or open the popup once) and try again. You can change that shortcut at `chrome://extensions/shortcuts`.
-- **Sound after opening Instagram.** Chrome doesn't let any page play sound until you've clicked or pressed a key on it. If you had sound on last time, the first reel starts muted and gets its sound the moment you click anywhere or press a key.
-- **Arrow keys in stories.** With shortcuts on, `←` / `→` seek within the story instead of switching stories. Click the sides of the story to switch, or turn shortcuts off.
-- **Privacy.** No data leaves your browser. Settings are stored with `chrome.storage.sync`. The extension only runs on `www.instagram.com`.
-- Instagram changes its site often. If something breaks, open an issue.
+- **Sound on a new visit.** Chrome doesn't let a website play sound until you have clicked or pressed a key on it. If your sound was on last time, it comes back with your first click.
+- **Privacy.** Nothing leaves your browser. The extension only runs on `www.instagram.com` and stores its settings in Chrome.
+- Instagram changes its site often. If its sound controls can't be found, the extension falls back to changing the video directly.
 
 ## Development
 
+There is no build step and there are no dependencies. Every file has one job:
+
 ```
-reel-controls/
-├── manifest.json        Manifest V3
-├── src/content.js       control bar, shortcuts, screenshots
-├── src/content.css      control bar styles (scoped under #rc-root)
-├── src/background.js    tab-capture fallback and the Alt+Shift+S command
-├── popup/               settings popup
-├── icons/               generated by scripts/make_icons.py
-├── tests/e2e.js         Playwright test against a mock Instagram page
-└── tests/sound.js       test for sound carrying over between reels
+src/settings.js     settings and memory, shared with the popup
+src/log.js          the short diary behind "Copy report"
+src/instagram.js    everything that depends on how Instagram's page is built
+src/player.js       jumping, speed, frames, pictures, full screen
+src/page.js         makes the jumps, inside Instagram's own page code
+src/sound.js        sound, through Instagram's own controls
+src/bar.js          the bar: drawing and buttons
+src/keys.js         keyboard shortcuts
+src/main.js         decides which video gets the bar, and when
+src/page.css        styles for a video in full screen
+src/background.js   starts the extension in tabs that are already open
+popup/              the settings window
+icons/              made by scripts/make_icons.py
+tests/              see below
 ```
 
-How it works: Instagram stacks transparent layers on top of each `<video>`, so the bar lives in its own fixed-position root outside Instagram's DOM tree and is moved over whichever video the mouse is on every frame. Clicks on the bar never reach Instagram, so they don't pause, mute or open the post.
+Four things that are good to know before you change something:
 
-Run the tests (need Node, Playwright with Chromium, and ffmpeg):
+- **Jumping.** Instagram loads longer reels in pieces. When you jump back to a part that isn't loaded while a later part is, its player skips ahead again to that later part. It avoids this for its own jumps with its own version of the video's `currentTime`. Extensions can't see that version, so `page.js` runs inside the page and jumps from there.
+- **Sound.** Instagram keeps one sound state for the whole site and gives it to every video that starts playing. Changing `video.muted` directly is forgotten at the next reel and leaves Instagram's icon wrong. `sound.js` therefore uses Instagram's own speaker button and volume slider.
+- **Speed.** Instagram sets the speed to 0 while a video loads and to 1 afterwards. `player.js` puts your speed back.
+- **Full screen.** Chrome makes everything outside a full screen element unclickable. So the page goes full screen, with the video and the bar in layers above it.
+
+The tests run the extension in Chromium on a stand-in for Instagram that has the same layers and habits as the real site. You need Node, Playwright with Chromium, and ffmpeg.
 
 ```bash
-node tests/e2e.js
+node tests/run.js
 ```
 
+Run only some of them by giving part of a name:
+
 ```bash
-node tests/sound.js
+node tests/run.js sound
+```
+
+Two tests do things at random: `monkey` clicks, types and scrolls, and `jumps` jumps around in longer reels. Give them other numbers to try other combinations:
+
+```bash
+SEED=101,102,103 STEPS=100 node tests/run.js monkey
+```
+
+Run everything with videos that load in pieces, 4 seconds ahead:
+
+```bash
+PIECES=4 node tests/run.js
 ```
 
 ## License

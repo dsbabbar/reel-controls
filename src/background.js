@@ -1,27 +1,44 @@
-// Service worker: screenshot fallback and the keyboard command.
+// Runs in the background, only for a moment after the extension was installed,
+// updated or switched back on.
 //
-// Most Instagram videos can be drawn straight onto a canvas by the content
-// script. When a video is served cross-origin without CORS headers the canvas
-// is "tainted" and can't be exported, so the content script asks us to
-// capture the visible tab instead and crops the video area out of it.
+// Chrome doesn't start an extension in tabs that are already open, so without
+// this the bar would be missing (or an old version would keep running) until
+// you refresh Instagram.
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg && msg.type === "rc-capture-tab") {
-    const windowId = sender.tab ? sender.tab.windowId : chrome.windows.WINDOW_ID_CURRENT;
-    chrome.tabs.captureVisibleTab(windowId, { format: "png" }, (dataUrl) => {
-      if (chrome.runtime.lastError || !dataUrl) {
-        sendResponse({ ok: false, error: chrome.runtime.lastError?.message || "capture failed" });
-      } else {
-        sendResponse({ ok: true, dataUrl });
+// Version 1 kept speed and sound together with the settings.
+async function moveOldMemory() {
+  const old = await chrome.storage.sync.get(null);
+  const names = ["speed", "volume", "soundOn", "rememberVolume", "keepSound"];
+  if (!names.some((name) => name in old)) return;
+  const memory = {};
+  if (typeof old.speed === "number" && old.rememberSpeed !== false) memory.speed = old.speed;
+  if (typeof old.volume === "number" && old.volume > 0 && old.volume < 1) memory.volume = old.volume;
+  if (old.soundOn === true) memory.soundOn = true;
+  await chrome.storage.local.set(memory);
+  if (old.keepSound === false) await chrome.storage.sync.set({ rememberSound: false });
+  await chrome.storage.sync.remove(names);
+}
+
+async function startInOpenTabs() {
+  const { started } = await chrome.storage.session.get("started");
+  if (started) return;
+  await chrome.storage.session.set({ started: true });
+  await moveOldMemory();
+  const scripts = chrome.runtime.getManifest().content_scripts;
+  for (const tab of await chrome.tabs.query({ url: scripts[0].matches, discarded: false })) {
+    const target = { tabId: tab.id };
+    try {
+      for (const { js, css, world = "ISOLATED" } of scripts) {
+        if (css) await chrome.scripting.insertCSS({ target, files: css });
+        await chrome.scripting.executeScript({ target, files: js, world });
       }
-    });
-    return true; // async response
+    } catch {
+      // A tab that is closing or shows an error page. It gets the bar on its next load.
+    }
   }
-  return false;
-});
+}
 
-chrome.commands.onCommand.addListener((command, tab) => {
-  if (command === "take-screenshot" && tab && tab.id != null) {
-    chrome.tabs.sendMessage(tab.id, { type: "rc-screenshot" }).catch(() => {});
-  }
-});
+let job = null;
+const once = () => (job ||= startInOpenTabs().catch(console.error));
+chrome.runtime.onInstalled.addListener(once);
+once();

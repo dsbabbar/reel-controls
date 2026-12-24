@@ -1,0 +1,31 @@
+/* Our full screen: the video is lifted above the whole page and shown
+   completely, never cropped. Everything else lives in our own shadow root. */
+video[data-reel-controls-full] {
+  display: block !important;
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  transform: none !important;
+  object-fit: contain !important;
+  background: #000 !important;
+}
+
+video[data-reel-controls-full="idle"] {
+  cursor: none !important;
+}
+
+/* Otherwise the scrollbar of the page behind it stays visible at the side. */
+html[data-reel-controls-full] {
+  scrollbar-width: none !important;
+}

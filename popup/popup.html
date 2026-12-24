@@ -10,10 +10,15 @@
     <img src="../icons/icon48.png" alt="" width="28" height="28">
     <h1>Reel Controls</h1>
     <label class="switch" title="Turn the extension on or off">
-      <input type="checkbox" id="enabled">
+      <input type="checkbox" id="enabled" aria-label="Reel Controls on or off">
       <span></span>
     </label>
   </header>
+
+  <div id="notice" class="notice" hidden>
+    <p>This Instagram tab was open before the extension started. Refresh it once to get the controls.</p>
+    <button id="refresh" type="button">Refresh this tab</button>
+  </div>
 
   <section>
     <h2>Control bar</h2>
@@ -22,51 +27,44 @@
       <label><input type="radio" name="showMode" value="always"><span>Always visible</span></label>
     </div>
 
-    <div class="field">
-      <label for="skipSeconds">Skip amount (arrow keys and buttons)</label>
-      <select id="skipSeconds">
-        <option value="2">2 seconds</option>
-        <option value="3">3 seconds</option>
-        <option value="5">5 seconds</option>
-        <option value="10">10 seconds</option>
-        <option value="15">15 seconds</option>
-      </select>
-    </div>
+    <h2>Skip buttons and arrow keys</h2>
+    <div class="seg" id="skips" role="radiogroup" aria-label="How many seconds to skip"></div>
 
-    <label class="check"><input type="checkbox" id="rememberSpeed"> Remember playback speed across reels</label>
-    <label class="check"><input type="checkbox" id="rememberVolume"> Remember volume level</label>
-    <label class="check"><input type="checkbox" id="keepSound"> Keep sound on when scrolling to the next reel</label>
-    <label class="check"><input type="checkbox" id="showRemaining"> Show remaining time instead of elapsed</label>
-    <label class="check"><input type="checkbox" id="shortcuts"> Enable keyboard shortcuts</label>
+    <label class="check"><input type="checkbox" id="rememberSpeed"> <span>Keep my speed for the next reels</span></label>
+    <label class="check"><input type="checkbox" id="rememberSound"> <span>Remember my sound between visits
+      <small>Within a visit, sound always stays the way you set it.</small></span></label>
+    <label class="check"><input type="checkbox" id="showRemaining"> <span>Show the remaining time</span></label>
+    <label class="check"><input type="checkbox" id="shortcuts"> <span>Keyboard shortcuts</span></label>
   </section>
 
-  <section>
-    <h2>Keyboard shortcuts</h2>
-    <p class="hint">Work on the video under your mouse, or the main video on screen. Ignored while typing.</p>
+  <details>
+    <summary>Shortcut list</summary>
     <table class="keys">
-      <tr><td><kbd>K</kbd> or <kbd>Space</kbd>*</td><td>Play / pause</td></tr>
-      <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Back / forward (skip amount)</td></tr>
-      <tr><td><kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>Back / forward 1 second</td></tr>
-      <tr><td><kbd>J</kbd> <kbd>L</kbd></td><td>Back / forward 10 seconds</td></tr>
-      <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td>Previous / next frame (pauses)</td></tr>
-      <tr><td><kbd>0</kbd>–<kbd>9</kbd></td><td>Jump to 0%–90%</td></tr>
+      <tr><td><kbd>Space</kbd> <kbd>K</kbd></td><td>Play or pause</td></tr>
+      <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Back or forward by the skip amount</td></tr>
+      <tr><td><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></td><td>Back or forward 1 second</td></tr>
+      <tr><td><kbd>J</kbd> <kbd>L</kbd></td><td>Back or forward 10 seconds</td></tr>
+      <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td>Previous or next frame</td></tr>
+      <tr><td><kbd>0</kbd> to <kbd>9</kbd></td><td>Jump to 0% to 90%</td></tr>
       <tr><td><kbd>Home</kbd></td><td>Back to the start</td></tr>
-      <tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd> or <kbd>[</kbd> <kbd>]</kbd></td><td>Slower / faster</td></tr>
-      <tr><td><kbd>R</kbd></td><td>Reset speed to 1x</td></tr>
-      <tr><td><kbd>M</kbd></td><td>Mute / unmute</td></tr>
-      <tr><td><kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Volume up / down</td></tr>
-      <tr><td><kbd>S</kbd></td><td>Save current frame as PNG</td></tr>
-      <tr><td><kbd>P</kbd></td><td>Picture-in-picture</td></tr>
+      <tr><td><kbd>[</kbd> <kbd>]</kbd> or <kbd>&lt;</kbd> <kbd>&gt;</kbd></td><td>Slower or faster</td></tr>
+      <tr><td><kbd>R</kbd></td><td>Normal speed</td></tr>
+      <tr><td><kbd>M</kbd></td><td>Sound on or off</td></tr>
+      <tr><td><kbd>Shift</kbd> + <kbd>↑</kbd> <kbd>↓</kbd></td><td>Volume</td></tr>
+      <tr><td><kbd>S</kbd></td><td>Save this picture</td></tr>
+      <tr><td><kbd>P</kbd></td><td>Picture in picture</td></tr>
       <tr><td><kbd>F</kbd></td><td>Full screen</td></tr>
     </table>
-    <p class="hint">* Space only when the mouse is over a video, so it still scrolls the page elsewhere.</p>
-  </section>
+    <p class="hint">Space and the arrow keys work on Reels pages, and elsewhere while the mouse is on a video. In stories and pop-up posts the plain arrow keys stay Instagram's.</p>
+  </details>
 
   <footer>
-    <button id="reset" type="button">Reset to defaults</button>
-    <span id="saved" aria-live="polite"></span>
+    <button id="report" type="button" title="Something went wrong? This copies what just happened, without names, links or messages.">Copy report</button>
+    <button id="reset" type="button">Reset</button>
+    <span id="status" role="status"></span>
   </footer>
 
+  <script src="../src/settings.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

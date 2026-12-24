@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fake Instagram</title>
+<style>
+  /* A stand-in for www.instagram.com with the same layers, sizes and habits as
+     the real site (measured in December 2026). See the comments in the script. */
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #0c1014; color: #f5f5f5; font: 14px/1.3 system-ui, sans-serif; }
+  a { color: inherit; text-decoration: none; }
+  button { font: inherit; }
+
+  .reels { height: 100vh; overflow-y: auto; scroll-snap-type: y mandatory; outline: 0; }
+  .reel { position: relative; height: calc(100vh - 20px); margin-bottom: 20px; scroll-snap-align: start; scroll-snap-stop: always;
+    display: flex; align-items: center; justify-content: center; gap: 16px; }
+  .beside { width: 220px; text-align: end; }
+  .actions { display: grid; gap: 18px; }
+  .player { position: relative; overflow: hidden; border-radius: 6px; background: #222; flex: none; }
+  .reel .player { height: calc(100vh - 94px); aspect-ratio: 9 / 16; }
+  .player video { width: 100%; height: 100%; }
+  .cover, .catcher { position: absolute; inset: 0; }
+  .playicon { position: absolute; left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px; border-radius: 50%; background: rgba(0,0,0,.4);
+    display: none; place-items: center; font-size: 30px; }
+  .paused > .playicon { display: grid; }
+
+  .sound { position: absolute; inset-inline-end: 16px; bottom: 16px; width: 28px; height: 28px; }
+  .sound .pill { position: absolute; bottom: 0; width: 28px; height: 28px; border-radius: 14px; background: rgba(38,38,38,.9); overflow: hidden; transition: height .15s; }
+  .sound.open .pill { height: 128px; }
+  .sound [role=button] { position: absolute; bottom: 0; width: 28px; height: 28px; display: grid; place-items: center; cursor: pointer; }
+  .sound svg { width: 12px; height: 12px; fill: #fff; }
+  .sound .rail { position: absolute; left: 10px; bottom: 34px; width: 8px; height: 0; background: #777; transition: height .15s; }
+  .sound.open .rail { height: 80px; }
+
+  .inside { position: absolute; inset-inline: 16px 56px; bottom: 16px; display: none; gap: 8px; }
+  .inside .row { display: flex; align-items: center; gap: 8px; }
+  .inside [role=button] { border: 1px solid #fff; border-radius: 8px; padding: 4px 10px; }
+  .inside .more { border: 0; padding: 0; opacity: .8; }
+  @media (max-width: 1000px) { .beside { display: none; } .inside { display: grid; } }
+
+  .feed { width: 468px; margin: 0 auto; padding: 24px 0 900px; }
+  article { margin-bottom: 40px; }
+  article .player { width: 468px; height: 585px; }
+  .carousel { position: relative; width: 468px; height: 585px; overflow: hidden; }
+  .carousel ul { display: flex; list-style: none; margin: 0; padding: 0; transition: transform .2s; }
+  .carousel li { flex: 0 0 468px; }
+  .carousel .arrow { position: absolute; top: 50%; width: 30px; height: 30px; border: 0; border-radius: 50%; }
+  textarea, input { width: 100%; background: #222; color: #fff; border: 1px solid #555; }
+
+  .post { display: flex; justify-content: center; padding-top: 40px; }
+  .post .player { width: 480px; height: 600px; }
+  .post .comments { width: 330px; padding: 12px; background: #161a1f; }
+
+  .story { position: fixed; inset: 0; display: grid; place-items: center; background: #1a1a1a; }
+  .story .card { position: relative; width: 390px; height: 693px; }
+  .story .player { width: 100%; height: 100%; }
+  .story .head { position: absolute; inset: 0 0 auto; padding: 12px; display: flex; gap: 10px; justify-content: flex-end; }
+  .story .head button { width: 32px; height: 32px; }
+  .story .reply { position: absolute; left: 16px; bottom: 16px; width: calc(100% - 32px); height: 44px; }
+
+  .grid { width: 930px; margin: 40px auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .grid a { display: block; height: 540px; background: #333; }
+  .grid video { width: 100%; height: 100%; object-fit: cover; }
+
+  .shade { position: fixed; inset: 0; background: rgba(0,0,0,.65); display: grid; place-items: center; z-index: 5; }
+  .shade [role=dialog] { width: 420px; padding: 40px; border-radius: 20px; background: #fff; color: #111; }
+  .modal [role=dialog] { width: auto; padding: 0; background: #000; color: #fff; }
+</style>
+</head>
+<body>
+<script>
+"use strict";
+const query = new URLSearchParams(location.search);
+window.fake = { wait: 70 }; // how long a piece of a longer video takes to load
+if (query.has("rtl")) document.documentElement.dir = "rtl";
+
+// ---------------------------------------------------------------------------
+// Instagram's one sound state for all videos
+// ---------------------------------------------------------------------------
+const SAVED = "ig_volume_settings";
+const site = {
+  audio: "off", // always muted when a page is opened
+  volume: (() => { try { const { volume } = JSON.parse(localStorage.getItem(SAVED)); return typeof volume === "number" ? volume : 1; } catch { return 1; } })(),
+  players: new Set(),
+  setAudio(value) { if (this.audio === value) return; this.audio = value; this.spread(); },
+  setVolume(value) {
+    if (this.volume === value) return;
+    this.volume = value;
+    later(() => localStorage.setItem(SAVED, JSON.stringify({ volume: value })));
+    this.spread();
+  },
+  spread() { later(() => { for (const p of this.players) { if (!p.video.paused) p.obey(); p.paint(); } }); },
+};
+const later = (fn) => setTimeout(fn, 4); // the time React needs to come around
+const counts = { like: 0, follow: 0, catcher: 0, keys: [], next: 0, pauses: 0, skipped: 0 }; // what Instagram noticed
+
+const LANGUAGES = { en: ["Audio is playing", "Audio is muted"], fr: ["L’audio est en cours de lecture", "Le son est coupé"] };
+const WORDS = LANGUAGES[query.get("lang")] || LANGUAGES.en;
+const DRAWINGS = query.has("newicons")
+  ? ["M1 1h2v2z", "M2 2h3v3z"]
+  : ["M16.636 7.028a1.5 1.5 0 10-2.395 1.807z", "M1.5 13.3c-.8 0-1.5.7-1.5 1.5v18.4z"];
+
+function el(tag, attributes = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attributes)) {
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (value !== null) node.setAttribute(key, value);
+  }
+  node.append(...children);
+  return node;
+}
+function drawing(on, silent) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", on ? "0 0 24 24" : "0 0 48 48");
+  svg.setAttribute("aria-label", silent ? "Video has no audio" : on ? WORDS[0] : WORDS[1]);
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", on ? DRAWINGS[0] : DRAWINGS[1]);
+  svg.append(path);
+  return svg;
+}
+// Instagram's buttons are <div role="button"> that react to Enter and Space.
+function press(label, onpress, ...children) {
+  const node = el("div", { role: "button", tabindex: 0, "aria-label": label || null }, ...children);
+  node.addEventListener("click", (e) => { e.stopPropagation(); onpress(e); });
+  node.addEventListener("keydown", (e) => {
+    if (e.target === node && (e.key === " " || e.key === "Enter")) { e.preventDefault(); e.stopPropagation(); onpress(e); }
+  });
+  return node;
+}
+
+// ---------------------------------------------------------------------------
+// Instagram's player
+// ---------------------------------------------------------------------------
+
+// Cuts a "fragmented" mp4 file into its pieces of about a second.
+async function pieces(file) {
+  const data = await (await fetch("/media/" + file)).arrayBuffer();
+  const view = new DataView(data);
+  const size = (at) => view.getUint32(at);
+  const name = (at) => String.fromCharCode(...new Uint8Array(data, at + 4, 4));
+  const find = (wanted, at, end) => {
+    for (; at < end; at += size(at)) {
+      if (name(at) === wanted) return at + 8;
+      const inside = /moov|trak|mdia|moof|traf/.test(name(at)) && find(wanted, at + 8, at + size(at));
+      if (inside) return inside;
+    }
+    return 0;
+  };
+  const number = (at, long) => (long ? Number(view.getBigUint64(at)) : view.getUint32(at));
+  const header = find("mdhd", 0, data.byteLength);
+  const long = view.getUint8(header) === 1;
+  const scale = view.getUint32(header + (long ? 20 : 12));
+  const parts = [];
+  let init = null;
+  for (let at = 0; at < data.byteLength; at += size(at)) {
+    if (name(at) !== "moof") continue;
+    init = init || data.slice(0, at);
+    const start = find("tfdt", at, at + size(at));
+    const end = at + size(at);
+    parts.push({ time: number(start + 4, view.getUint8(start) === 1) / scale, bytes: data.slice(at, end + size(end)) });
+  }
+  const { seconds } = CLIPS[file.split(".")[0]];
+  return { init, parts, end: seconds };
+}
+class Player {
+  constructor({ media, loop = true, controls = "slider", silent = false, inside = [] }) {
+    Object.assign(this, { media, loop, silent });
+    // What the player believes. It does not notice when someone else changes the video.
+    this.muted = true;
+    this.volume = 1;
+    this.video = el("video", { playsinline: "", preload: "none", style: "object-fit: cover; display: block;" });
+    this.video.muted = true;
+    this.icon = el("div", { class: "playicon", "aria-label": "Press to play" }, "▶");
+    this.catcher = press(null, () => this.catcherPressed(), this.icon);
+    this.catcher.className = "catcher paused";
+    this.root = el("div", { class: "player" }, this.video,
+      el("div", { role: "group", "aria-label": "Video player", class: "cover" },
+        el("div", { role: "presentation", class: "cover" }, this.catcher)));
+    if (controls === "slider") this.catcher.append(this.soundBox());
+    this.root.append(...inside);
+    this.listen();
+    site.players.add(this);
+  }
+
+  soundBox() {
+    this.speaker = press(null, () => this.speakerPressed());
+    this.rail = el("div", { role: "slider", tabindex: 0, "aria-label": "Adjust volume", "aria-orientation": "vertical", "aria-valuemin": 0, "aria-valuemax": 100, class: "rail" });
+    this.box = el("div", { class: "sound", role: "presentation" }, el("div", { class: "pill" }, this.speaker, this.rail));
+    // The slider is unfolded while the mouse is on it or while it has the focus.
+    const state = { hover: false, focus: false };
+    const unfold = (change) => { Object.assign(state, change); this.box.classList.toggle("open", state.hover || state.focus); };
+    this.box.addEventListener("mouseenter", () => unfold({ hover: true }));
+    this.box.addEventListener("mouseleave", () => this.dragging || unfold({ hover: false }));
+    this.box.addEventListener("click", (e) => e.stopPropagation());
+    document.addEventListener("click", (e) => { if (this.dragging) { e.stopPropagation(); e.preventDefault(); } }, true);
+    const part = (e) => { const r = this.rail.getBoundingClientRect(); return Math.max(0, Math.min(1, (r.bottom - e.clientY) / r.height)); };
+    this.rail.addEventListener("mousedown", (e) => {
+      if (this.silent) return;
+      e.preventDefault(); this.dragging = true; this.rail.focus({ preventScroll: true }); this.setBoth(part(e), false);
+      const move = (e) => this.setBoth(part(e), false);
+      const up = (e) => {
+        this.setBoth(part(e), true);
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", up);
+        requestAnimationFrame(() => {
+          this.dragging = false;
+          if (!this.box.contains(document.elementFromPoint(e.clientX, e.clientY))) unfold({ hover: false });
+        });
+      };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
+    });
+    this.rail.addEventListener("click", (e) => { e.stopPropagation(); if (!this.silent) this.setBoth(part(e), true); });
+    this.rail.addEventListener("keydown", (e) => {
+      if (this.silent || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const from = this.muted ? 0 : this.volume;
+      const to = { ArrowUp: from + 0.1, ArrowRight: from + 0.1, ArrowDown: from - 0.1, ArrowLeft: from - 0.1, Home: 0, End: 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault(); e.stopPropagation();
+      unfold({ focus: true });
+      const value = Math.round(Math.max(0, Math.min(1, to)) * 100) / 100;
+      if (!(this.muted && value === 0)) this.setBoth(value, true);
+    });
+    this.rail.addEventListener("focusout", () => unfold({ focus: false }));
+    this.paint();
+    return this.box;
+  }
+
+  // Commands to the video
+  setMuted(value) { this.muted = value; this.video.muted = value; }
+  setVolume(value) {
+    if (!Number.isFinite(value)) throw new Error("player crashed: volume is " + value);
+    this.volume = value; this.video.volume = value;
+  }
+  setBoth(value, everywhere) {
+    this.setVolume(value);
+    if (everywhere) site.setVolume(value);
+    if (this.muted && value > 0) { site.setVolume(value); site.setAudio("on"); this.setMuted(false); }
+    if (value === 0) { site.setAudio("off"); this.setMuted(true); }
+    later(() => this.paint());
+  }
+  obey() { this.setMuted(site.audio === "off"); this.setVolume(site.volume); later(() => this.paint()); }
+
+  speakerPressed() {
+    if (this.silent) return toast("Video has no sound");
+    if (this.muted && this.volume === 0) this.setVolume(0.5);
+    site.setAudio(site.audio === "on" ? "off" : "on");
+  }
+  catcherPressed() {
+    if (this.pressed) { this.pressed = false; return; }
+    counts.catcher++;
+    if (this.video.paused) this.play(); else this.video.pause();
+  }
+
+  // Waiting for data: the clock is stopped with speed 0 and then set to normal
+  // speed, no matter what it was before.
+  buffer(ms) {
+    this.video.playbackRate = 0;
+    clearTimeout(this.buffering);
+    this.buffering = setTimeout(() => { this.video.playbackRate = 1; }, ms);
+  }
+  async load() {
+    if (this.loading) return this.loading;
+    return (this.loading = (async () => {
+      const file = query.has("remote") ? "https://scontent.cdninstagram.com/media/" + this.media
+        : query.has("pieces") && CLIPS[this.media.split(".")[0]] ? await this.stream(Number(query.get("pieces")))
+        : URL.createObjectURL(await (await fetch("/media/" + this.media)).blob());
+      this.video.src = file;
+      this.video.preload = "auto";
+      this.video.load();
+    })());
+  }
+
+  // Instagram's player loads a long video in pieces, only as far as it needs
+  // them. When it runs out of loaded video while a later piece is there already,
+  // it skips ahead to that piece. Its own code knows: it replaced "currentTime"
+  // by a version that throws the later pieces away before it goes back. (All of
+  // this was seen in its code and on real reels.)
+  async stream(length) {
+    const { video } = this;
+    const name = this.media.replace(".mp4", "");
+    const [pictures, sound] = await Promise.all([pieces(`${name}.v.mp4`), pieces(`${name}.a.mp4`)]);
+    const source = new MediaSource();
+    const time = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime");
+    const now = () => time.get.call(video);
+    const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+    const ranges = ({ buffered }) => Array.from({ length: buffered.length }, (_, i) => [buffered.start(i), buffered.end(i)]);
+    const has = (t) => ranges(video).find(([from, to]) => t >= from && t < to);
+    const after = (t) => ranges(video).find(([from]) => from > t);
+    const skipAhead = () => {
+      const t = now(), here = has(t), next = after(t);
+      if (!next || (here && here[1] - t >= 1.5)) return;
+      counts.skipped++;
+      time.set.call(video, next[0] + 0.5);
+    };
+
+    const tracks = [];
+    const ready = () => tracks.length > 0 && source.readyState !== "closed"; // closed: the video got another file
+    const change = (track, fn) => (track.ready = track.ready.then(() => new Promise((done) => {
+      track.buffer.addEventListener("updateend", done, { once: true });
+      fn(track.buffer);
+    })).catch(() => {}));
+    const endOf = (track, t) => (ranges(track.buffer).find(([from, to]) => t >= from - 0.05 && t < to) || [t, t])[1];
+    let job = 0, loading = false;
+    const load = async () => {
+      const mine = ++job;
+      loading = true;
+      while (ready()) {
+        const t = now();
+        const wanted = tracks.filter((track) => endOf(track, t) < Math.min(t + length, track.end - 0.05));
+        if (!wanted.length) break;
+        await pause(fake.wait);
+        // The sound of a piece arrives a little before its pictures.
+        for (const track of wanted) {
+          await pause(30);
+          if (mine !== job || !ready()) return;
+          const at = now(), end = endOf(track, at);
+          const from = end === at ? at : end + 0.02; // the piece you are in, or the next one
+          await change(track, (buffer) => buffer.appendBuffer(track.parts.findLast((part) => part.time <= from).bytes));
+          skipAhead();
+        }
+      }
+      loading = false;
+      const complete = ready() && has(now()) && tracks.every((track) => endOf(track, now()) > track.end - 0.05 && !track.buffer.updating);
+      if (complete && source.readyState === "open") source.endOfStream();
+    };
+
+    source.addEventListener("sourceopen", async () => {
+      source.duration = pictures.end;
+      for (const [track, type] of [[sound, 'audio/mp4; codecs="mp4a.40.2"'], [pictures, 'video/mp4; codecs="avc1.640028"']]) {
+        tracks.push(Object.assign(track, { buffer: source.addSourceBuffer(type), ready: Promise.resolve() }));
+        change(track, (buffer) => buffer.appendBuffer(track.init));
+      }
+      load();
+    }, { once: true });
+    video.addEventListener("seeking", () => { if (ready()) load(); });
+    video.addEventListener("timeupdate", () => { if (ready() && !loading) load(); });
+    video.addEventListener("waiting", () => { if (ready()) { video.playbackRate = 0; skipAhead(); } });
+    if (!query.has("slow")) video.addEventListener("canplay", () => setTimeout(() => { if (video.playbackRate === 0) video.playbackRate = 1; }, 40));
+    const jumps = []; // one after the other
+    const jump = async () => {
+      const [t] = jumps;
+      if (ready() && !has(t) && after(t)) {
+        job++;
+        await Promise.all(tracks.map((track) => change(track, (buffer) => buffer.remove(t, Infinity))));
+      }
+      time.set.call(video, t);
+      jumps.shift();
+      if (jumps.length) jump();
+    };
+    Object.defineProperty(video, "currentTime", {
+      configurable: true,
+      get: () => (jumps.length ? jumps.at(-1) : now()),
+      set: (t) => { if (jumps.push(t) === 1) jump(); },
+    });
+    return URL.createObjectURL(source);
+  }
+  async play() { await this.load(); if (!this.started) { this.started = true; this.buffer(60); } return this.video.play().catch(() => {}); }
+
+  listen() {
+    const { video } = this;
+    video.addEventListener("play", () => { this.catcher.classList.remove("paused"); setTimeout(() => video.paused || this.obey(), 14); });
+    video.addEventListener("pause", () => { counts.pauses++; this.catcher.classList.add("paused"); });
+    video.addEventListener("ended", () => { if (this.loop) { video.currentTime = 0; video.play(); } });
+    if (query.has("slow")) video.addEventListener("seeking", () => this.buffer(120));
+    // Press and hold for double speed. A paused reel plays only while you hold it.
+    let timer = 0, fast = false, wasPaused = false;
+    this.catcher.addEventListener("mousedown", () => {
+      clearTimeout(timer);
+      this.pressed = false;
+      timer = setTimeout(() => { fast = this.pressed = true; wasPaused = video.paused; if (wasPaused) this.play(); video.playbackRate = 2; }, 500);
+    });
+    document.addEventListener("mouseup", () => {
+      clearTimeout(timer);
+      if (!fast) return;
+      fast = false;
+      if (wasPaused) video.pause();
+      video.playbackRate = 1;
+    });
+  }
+
+  paint() {
+    if (!this.rail) return;
+    this.rail.setAttribute("aria-valuenow", this.muted ? 0 : Math.round(this.volume * 100));
+    const on = site.audio === "on";
+    if (this.painted !== on) { this.painted = on; this.speaker.replaceChildren(drawing(on, this.silent)); }
+  }
+}
+
+function toast(message) { document.body.append(el("div", { class: "igtoast" }, message)); }
+
+// ---------------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------------
+const main = el("main", { role: "main" });
+document.body.append(main);
+const MEDIA = (query.get("media") || "a.mp4,b.mp4,c.mp4,d.mp4,e.mp4").split(",");
+const CLIPS = { a: { seconds: 20 }, b: { seconds: 15 }, c: { seconds: 12 }, d: { seconds: 10 }, e: { seconds: 8 } };
+const typing = (e) => /^(input|textarea)$/i.test(e.target.tagName);
+let leaving = new AbortController(); // fires when Instagram goes to another page
+const onKey = (fn) => document.addEventListener("keydown", fn, { signal: leaving.signal });
+
+function reelsPage() {
+  const list = el("div", { class: "reels", tabindex: -1, "aria-busy": "false" });
+  const players = MEDIA.map((media, i) => {
+    const inside = [el("div", { class: "inside" },
+      el("div", { class: "row" }, el("a", { href: `/user${i}/`, class: "name" }, `user_name_${i}`), Object.assign(press(null, () => counts.follow++, "Follow"), { className: "follow" })),
+      el("div", { class: "row" }, `Some highlights of reel ${i} and`, Object.assign(press(null, () => {}, "more"), { className: "more" })))];
+    const player = new Player({ media, silent: media.startsWith("silent"), controls: query.has("plain") ? "none" : "slider", inside });
+    list.append(el("div", { class: "reel" },
+      el("div", { class: "beside" }, el("a", { href: `/user${i}/` }, `user_name_${i}`), " Some highlights"),
+      player.root,
+      el("div", { class: "actions" }, Object.assign(press("Like", () => counts.like++, "♡"), { className: "like" }), press("Comment", () => {}, "💬"))));
+    return player;
+  });
+  main.append(list);
+  let active = null;
+  const pick = () => {
+    const index = Math.round(list.scrollTop / (list.firstChild.offsetHeight + 20));
+    const next = players[index];
+    if (!next || next === active) return;
+    const old = active;
+    active = next;
+    old && old.video.pause();
+    next.play();
+    players[index + 1] && players[index + 1].load();
+    history.replaceState(null, "", `/reels/Code${index}abc/${location.search}`);
+  };
+  list.addEventListener("scroll", pick);
+  pick();
+  site.go = (step) => list.scrollBy({ top: step * list.clientHeight * 0.9, behavior: "smooth" });
+  onKey((e) => {
+    if (typing(e) || document.querySelector(".shade")) return;
+    counts.keys.push(e.key);
+    if (e.key === "ArrowDown" || e.key === " ") { e.preventDefault(); counts.next++; site.go(1); }
+    if (e.key === "ArrowUp") { e.preventDefault(); site.go(-1); }
+  });
+  const box = el("input", { class: "comment", placeholder: "Add a comment", style: "position:fixed;left:8px;top:8px;width:120px" });
+  main.append(box);
+}
+
+// Plays whatever is on screen, like the feed does.
+function autoplay(players) {
+  const seen = new IntersectionObserver((entries) => {
+    for (const { target, intersectionRatio } of entries) {
+      const player = players.find((p) => p.root === target);
+      if (intersectionRatio > 0.6) player.play(); else player.video.pause();
+    }
+  }, { threshold: [0, 0.6, 0.61] });
+  players.forEach((p) => seen.observe(p.root));
+}
+
+function feedPage() {
+  const feed = el("div", { class: "feed" });
+  const players = [];
+  const post = (body) => feed.append(el("article", {}, el("a", { href: "/someone/" }, "someone"), body, press("Like", () => counts.like++, "♡"), el("textarea", { placeholder: "Add a comment" })));
+  for (const media of [MEDIA[0], MEDIA[1]]) { const p = new Player({ media }); players.push(p); post(p.root); }
+  const slides = [MEDIA[2], MEDIA[3]].map((media) => new Player({ media }));
+  players.push(...slides);
+  const strip = el("ul", {}, ...slides.map((p) => el("li", {}, p.root)));
+  let at = 0;
+  const show = (i) => { at = Math.max(0, Math.min(1, i)); strip.style.transform = `translateX(${-468 * at}px)`; };
+  const next = el("button", { class: "arrow next", style: "right:8px", "aria-label": "Next" }, "›");
+  next.addEventListener("click", () => { counts.next++; show(at + 1); });
+  post(el("div", { class: "carousel", tabindex: -1 }, strip, next));
+  onKey((e) => { if (!typing(e)) { counts.keys.push(e.key); if (e.key === "ArrowRight") show(at + 1); if (e.key === "ArrowLeft") show(at - 1); } });
+  main.append(feed);
+  autoplay(players);
+}
+
+function postPage(parent = main) {
+  const player = new Player({ media: MEDIA[0], loop: false });
+  parent.append(el("div", { class: "post" }, player.root,
+    el("div", { class: "comments" }, el("a", { href: "/someone/" }, "someone"), " Nice", press("Like", () => counts.like++, "♡"), el("textarea", { placeholder: "Add a comment" }))));
+  player.play();
+  onKey((e) => { if (!typing(e)) counts.keys.push(e.key); });
+}
+
+function storyPage() {
+  if (location.pathname.includes("photo")) {
+    main.append(el("section", { class: "story" }, el("div", { class: "card" }, "A photo")));
+    return;
+  }
+  const player = new Player({ media: MEDIA[0], loop: false, controls: "none" });
+  const sound = el("button", { "aria-label": "Toggle audio" });
+  const paint = () => sound.replaceChildren(drawing(site.audio === "on"));
+  sound.addEventListener("click", () => { site.setAudio(site.audio === "on" ? "off" : "on"); paint(); });
+  paint();
+  const toggle = () => { if (player.video.paused) player.play(); else player.video.pause(); };
+  main.append(el("section", { class: "story" }, el("div", { class: "card" }, player.root,
+    el("div", { class: "head" }, el("button", { "aria-label": "Pause" }, "II"), sound, el("button", { "aria-label": "Menu" }, "…")),
+    el("textarea", { class: "reply", placeholder: "Reply to someone..." }))));
+  onKey((e) => {
+    if (typing(e)) return;
+    counts.keys.push(e.key);
+    if (e.key === " ") { e.preventDefault(); toggle(); }
+    if (e.key === "ArrowRight") counts.next++;
+  });
+  player.play();
+}
+
+function gridPage() {
+  const grid = el("div", { class: "grid" });
+  for (const media of MEDIA) {
+    const video = el("video", { playsinline: "", loop: "" });
+    video.muted = true;
+    // Explore has some tiles as large as a real player.
+    const large = query.has("large") && !grid.children.length;
+    grid.append(el("a", { href: `/someone/reel/${media}/`, style: large ? "grid-area: span 2 / span 2; height: 1084px" : null }, video));
+    fetch("/media/" + media).then((r) => r.blob()).then((b) => { video.src = URL.createObjectURL(b); video.play().catch(() => {}); });
+  }
+  main.append(grid);
+}
+
+// A login window, or a post that opens on top of the page.
+function openDialog() {
+  const shade = el("div", { class: "shade" }, el("div", { role: "dialog", "aria-modal": "true" }, "See what you’re missing"));
+  document.body.append(shade);
+  return () => shade.remove();
+}
+function openPostDialog() {
+  const dialog = el("div", { role: "dialog", "aria-modal": "true" });
+  document.body.append(el("div", { class: "shade modal" }, dialog));
+  postPage(dialog);
+}
+
+function showPage() {
+  const path = location.pathname;
+  if (path.startsWith("/stories/")) storyPage();
+  else if (/^\/reels?\//.test(path)) reelsPage();
+  else if (path.startsWith("/p/")) postPage();
+  else if (/^\/[^/]+\/reels\//.test(path)) gridPage();
+  else feedPage();
+}
+showPage();
+
+// Instagram goes from page to page without loading them again.
+function goTo(path) {
+  leaving.abort();
+  leaving = new AbortController();
+  site.players.clear();
+  main.replaceChildren();
+  history.pushState(null, "", path);
+  showPage();
+}
+
+Object.assign(fake, { site, counts, openDialog, openPostDialog, goTo });
+</script>
+</body>
+</html>
